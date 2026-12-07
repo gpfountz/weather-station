@@ -135,8 +135,8 @@ function drawGauges(c) {
   drawGauge("g-temp", { min: lo, max: hi, stops: TEMP_STOPS, value: c.temp, band: { lo: c.temp_low_today, hi: c.temp_high_today },
     labels: [`${lo}\u00b0`, "outline = today", `${hi}\u00b0`], label: `Temperature ${num(c.temp)} degrees on a scale from ${lo} to ${hi}, the 30 day range; the outline is today's low to high` });
   drawGauge("g-hum", { min: 0, max: 100, stops: [[0, "#d8b988"], [45, "#5cb85c"], [100, "#3a86d8"]], value: c.humidity,
-    bands: [{ lo: 30, hi: 60, dashed: true }, { lo: c.humidity_low_today, hi: c.humidity_high_today }],
-    labels: ["Dry", "solid today, dashed comfort", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent; the solid outline is today's range, the dashed outline the comfortable range 30 to 60` });
+    band: { lo: c.humidity_low_today, hi: c.humidity_high_today },
+    labels: ["Dry", "outline = today", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent; the outline is today's range` });
   // Dew point: fixed 0 to 80 F, coloured by how the air feels (comfortable at 50-60, oppressive above 70).
   drawGauge("g-dew", { min: 0, max: 80, value: c.dew_point, band: { lo: c.dew_point_low_today, hi: c.dew_point_high_today },
     stops: [[0, "#d8b988"], [40, "#c9c27a"], [50, "#5cb85c"], [60, "#5cb85c"], [65, "#f2c94c"], [70, "#f08a3c"], [80, "#c0392b"]],
