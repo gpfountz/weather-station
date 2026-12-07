@@ -1,0 +1,118 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     Copyright (C) 2026 Greg Pfountz. Free software under the GNU GPL version 3; see LICENSE. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Weather station</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1 id="title">Weather station</h1>
+    <p id="updated" class="sub" aria-live="polite">Loading</p>
+  </div>
+  <label class="picker" id="picker-wrap" hidden>
+    <span class="sr">Station</span>
+    <select id="station"></select>
+  </label>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Sections">
+  <button role="tab" id="tab-now" data-view="now" aria-selected="true">Now</button>
+  <button role="tab" id="tab-history" data-view="history" aria-selected="false">History</button>
+  <button role="tab" id="tab-records" data-view="records" aria-selected="false">Records</button>
+</nav>
+
+<div id="banner" class="banner" role="status" hidden></div>
+
+<main>
+<section id="view-now" class="view" aria-labelledby="tab-now">
+  <div class="tiles">
+    <article class="tile tile-temp">
+      <h2>Outdoor temperature</h2>
+      <p class="big"><span id="t-temp">--</span><small>&deg;F</small></p>
+      <dl class="facts">
+        <div><dt>Feels like</dt><dd id="t-feels">--</dd></div>
+        <div><dt>High today</dt><dd id="t-hi">--</dd></div>
+        <div><dt>Low today</dt><dd id="t-lo">--</dd></div>
+      </dl>
+    </article>
+    <article class="tile">
+      <h2>Humidity and dew point</h2>
+      <p class="big"><span id="t-hum">--</span><small>%</small></p>
+      <dl class="facts"><div><dt>Dew point</dt><dd id="t-dew">--</dd></div></dl>
+    </article>
+    <article class="tile tile-wind">
+      <h2>Wind</h2>
+      <div class="wind">
+        <svg id="compass" viewBox="-100 -100 200 200" role="img" aria-label="Wind direction"></svg>
+        <div>
+          <p class="big"><span id="t-wind">--</span><small>mph</small></p>
+          <p class="sub" id="t-dir">--</p>
+          <dl class="facts">
+            <div><dt>Gust</dt><dd id="t-gust">--</dd></div>
+            <div><dt>Top gust today</dt><dd id="t-gustmax">--</dd></div>
+          </dl>
+        </div>
+      </div>
+    </article>
+    <article class="tile">
+      <h2>Pressure</h2>
+      <p class="big"><span id="t-baro">--</span><small>inHg</small></p>
+      <dl class="facts">
+        <div><dt>3 hour trend</dt><dd id="t-trend">--</dd></div>
+        <div><dt>3 hour change</dt><dd id="t-trendv">--</dd></div>
+      </dl>
+    </article>
+    <article class="tile tile-rain">
+      <h2>Rain</h2>
+      <p class="big"><span id="t-rainday">--</span><small>in today</small></p>
+      <dl class="facts grid3">
+        <div><dt>Rate</dt><dd id="t-rainrate">--</dd></div>
+        <div><dt>Week</dt><dd id="t-rainweek">--</dd></div>
+        <div><dt>Month</dt><dd id="t-rainmonth">--</dd></div>
+        <div><dt>Year</dt><dd id="t-rainyear">--</dd></div>
+        <div><dt>Total</dt><dd id="t-raintotal">--</dd></div>
+      </dl>
+    </article>
+    <article class="tile">
+      <h2>Sun</h2>
+      <p class="big"><span id="t-uv">--</span><small>UV index</small></p>
+      <dl class="facts"><div><dt>Solar radiation</dt><dd id="t-solar">--</dd></div></dl>
+    </article>
+  </div>
+</section>
+
+<section id="view-history" class="view" aria-labelledby="tab-history" hidden>
+  <div class="controls">
+    <div class="ranges" role="group" aria-label="Time range" id="ranges"></div>
+    <form id="custom" class="custom" hidden>
+      <label>From <input type="date" id="from" required></label>
+      <label>To <input type="date" id="to"></label>
+      <button type="submit">Show</button>
+    </form>
+    <a id="csv" class="button" href="#" download>Download CSV</a>
+  </div>
+  <p id="res-note" class="sub"></p>
+  <div id="charts" class="charts"></div>
+</section>
+
+<section id="view-records" class="view" aria-labelledby="tab-records" hidden>
+  <div id="records"></div>
+  <h2 class="section">Daily summary</h2>
+  <label class="month">Month <select id="month"></select></label>
+  <div class="scroll"><table id="daily" class="table"></table></div>
+</section>
+</main>
+
+<footer class="foot">
+  <p>Imperial units. Times are America/New_York. Licensed GPL-3.0-only.</p>
+</footer>
+<div id="tip" class="tip" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

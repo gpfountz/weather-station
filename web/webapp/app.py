@@ -12,28 +12,154 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
+"""The web page and its read-only JSON API."""
+
 from __future__ import annotations
 
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, PlainTextResponse
+import logging
+import sqlite3
+import time
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
-PLACEHOLDER = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Weather station</title></head>
-<body><h1>Weather station</h1><p>The web page is not built yet.</p></body></html>
-"""
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from weather_common import db
+from weather_common.config import Config, load_config
+
+from . import queries
+
+log = logging.getLogger(__name__)
+STATIC = Path(__file__).parent / "static"
+NO_CACHE = {"Cache-Control": "no-store"}
+RECORDS_TTL = 60.0
 
 
-def create_app() -> FastAPI:
+def create_app(cfg: Config | None = None) -> FastAPI:
+    cfg = cfg or load_config()
+    zone = ZoneInfo(cfg.timezone)
     app = FastAPI(title="Weather station web", docs_url=None, redoc_url=None, openapi_url=None)
+    cache: dict[tuple, tuple[float, object]] = {}
+
+    def open_db() -> sqlite3.Connection:
+        try:
+            return db.connect(cfg.db_path, read_only=True)
+        except sqlite3.Error as exc:
+            log.warning("database not readable: %s", exc)
+            raise HTTPException(503, "database not available") from exc
+
+    def visible(conn: sqlite3.Connection, station: str | None) -> str:
+        stations = queries.list_stations(conn, cfg.hide_test_station)
+        if not stations:
+            raise HTTPException(404, "no stations yet")
+        if station is None:
+            return stations[0]["id"]
+        if station not in {s["id"] for s in stations}:
+            raise HTTPException(404, f"unknown station: {station}")
+        return station
+
+    def reply(payload) -> JSONResponse:
+        return JSONResponse(payload, headers=NO_CACHE)
 
     @app.get("/health-web")
     def health_web() -> PlainTextResponse:
         return PlainTextResponse("ok\n")
 
-    @app.get("/", response_class=HTMLResponse)
-    def index() -> str:
-        return PLACEHOLDER
+    @app.get("/api/config")
+    def api_config():
+        return reply({"timezone": cfg.timezone, "refresh_seconds": 10, "stale_after_seconds": queries.STALE_AFTER_SECONDS})
 
+    @app.get("/api/stations")
+    def api_stations():
+        conn = open_db()
+        try:
+            return reply(queries.list_stations(conn, cfg.hide_test_station))
+        finally:
+            conn.close()
+
+    @app.get("/api/current")
+    def api_current(station: str | None = None):
+        conn = open_db()
+        try:
+            data = queries.current(conn, visible(conn, station), zone)
+        finally:
+            conn.close()
+        if data is None:
+            raise HTTPException(404, "no readings yet")
+        return reply(data)
+
+    def load_history(conn, station, range_, start, end, res):
+        try:
+            first, last = queries.resolve_range(conn, station, range_, start, end, zone)
+            return queries.history(conn, station, first, last, zone, res)
+        except queries.BadRange as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/history")
+    def api_history(
+        station: str | None = None,
+        range: str = Query("24h", alias="range"),
+        start: str | None = None,
+        end: str | None = None,
+        res: str | None = Query(None, pattern="^(minute|5min|hour|day)$"),
+    ):
+        conn = open_db()
+        try:
+            return reply(load_history(conn, visible(conn, station), range, start, end, res))
+        finally:
+            conn.close()
+
+    @app.get("/api/export.csv")
+    def api_export(
+        station: str | None = None,
+        range: str = Query("24h", alias="range"),
+        start: str | None = None,
+        end: str | None = None,
+        res: str | None = Query(None, pattern="^(minute|5min|hour|day)$"),
+    ):
+        conn = open_db()
+        try:
+            sid = visible(conn, station)
+            data = load_history(conn, sid, range, start, end, res)
+        finally:
+            conn.close()
+        name = f"{sid}-{data['resolution']}-{time.strftime('%Y%m%d', time.gmtime(data['start']))}.csv"
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', **NO_CACHE}
+        return StreamingResponse(queries.csv_lines(data, zone), media_type="text/csv", headers=headers)
+
+    def daily(conn, station):
+        key = ("daily", station)
+        hit = cache.get(key)
+        if hit and time.monotonic() - hit[0] < RECORDS_TTL:
+            return hit[1]
+        value = queries.daily_summaries(conn, station, zone)
+        cache[key] = (time.monotonic(), value)
+        return value
+
+    @app.get("/api/records")
+    def api_records(station: str | None = None):
+        conn = open_db()
+        try:
+            return reply(queries.records(daily(conn, visible(conn, station)), zone))
+        finally:
+            conn.close()
+
+    @app.get("/api/daily")
+    def api_daily(station: str | None = None, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$")):
+        conn = open_db()
+        try:
+            days = daily(conn, visible(conn, station))
+        finally:
+            conn.close()
+        months = sorted({d["day"][:7] for d in days}, reverse=True)
+        month = month or (months[0] if months else None)
+        return reply({"months": months, "month": month, "days": [d for d in days if d["day"][:7] == month]})
+
+    @app.get("/", include_in_schema=False)
+    def index(request: Request):
+        return FileResponse(STATIC / "index.html", headers=NO_CACHE)
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

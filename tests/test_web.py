@@ -12,13 +12,166 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
+import csv
+import io
+import time
+
+import pytest
 from fastapi.testclient import TestClient
 
+from weather_common import db, testdata
+from weather_common.config import Config
 from webapp.app import create_app
 
 
-def test_web_placeholder_and_health():
-    client = TestClient(create_app())
+@pytest.fixture(scope="module")
+def data_dir(tmp_path_factory):
+    path = tmp_path_factory.mktemp("web")
+    conn = db.connect(path / "weather.sqlite3")
+    db.init_db(conn)
+    testdata.generate(conn, days=45, now=time.time())
+    conn.close()
+    return path
+
+
+def make_client(data_dir, **kw):
+    return TestClient(create_app(Config(data_dir=data_dir, **kw)))
+
+
+@pytest.fixture
+def client(data_dir):
+    return make_client(data_dir)
+
+
+def test_placeholder_replaced_and_health(client):
     assert client.get("/health-web").text == "ok\n"
     page = client.get("/")
-    assert page.status_code == 200 and "viewport" in page.text
+    assert page.status_code == 200 and "viewport" in page.text and "app.js" in page.text
+    assert client.get("/static/app.js").status_code == 200 and client.get("/static/style.css").status_code == 200
+
+
+def test_current_has_console_style_figures_and_no_indoor_values(client):
+    c = client.get("/api/current").json()
+    assert c["station"] == "TEST" and c["stale"] is False
+    for key in ("temp", "feels_like", "dew_point", "humidity", "wind", "gust", "gust_today", "wind_compass",
+                "pressure", "pressure_trend", "rain_rate", "rain_daily", "rain_weekly", "rain_monthly",
+                "rain_yearly", "rain_total", "uv", "solar"):
+        assert key in c
+    assert not any("indoor" in k or "temp2" in k or "humidity2" in k for k in c)
+    assert c["gust_today"] >= c["gust"] - 0.001 or c["gust_today"] >= 0
+
+
+def test_stale_flag_when_no_recent_reading(data_dir):
+    import sqlite3
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from webapp import queries
+
+    conn = db.connect(data_dir / "weather.sqlite3", read_only=True)
+    last = conn.execute("SELECT MAX(ts) FROM readings").fetchone()[0]
+    c = queries.current(conn, "TEST", ZoneInfo("America/New_York"), now=last + 3600)
+    assert c["stale"] is True and c["age_seconds"] == 3600
+
+
+def test_station_list_and_hiding_test(data_dir):
+    assert [s["id"] for s in make_client(data_dir).get("/api/stations").json()] == ["TEST"]
+    hidden = make_client(data_dir, hide_test_station=True)
+    assert hidden.get("/api/stations").json() == []
+    assert hidden.get("/api/current").status_code == 404
+    assert hidden.get("/api/current?station=TEST").status_code == 404
+
+
+def test_unknown_station_is_404(client):
+    assert client.get("/api/current?station=NOPE").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "rng,resolution",
+    [("24h", "minute"), ("3d", "minute"), ("5d", "5min"), ("7d", "5min"), ("14d", "hour"), ("30d", "hour")],
+)
+def test_history_resolution_by_range(client, rng, resolution):
+    h = client.get(f"/api/history?range={rng}").json()
+    assert h["resolution"] == resolution and h["t"] and h["t"] == sorted(h["t"])
+    assert all(len(v) == len(h["t"]) for v in h["series"].values())
+    assert h["step"] == {"minute": 60, "5min": 300, "hour": 3600}[resolution]
+
+
+def test_history_long_ranges_use_daily_summaries(client):
+    from webapp.queries import pick_resolution
+
+    assert pick_resolution(0, 60 * 86400) == "day" and pick_resolution(0, 40 * 86400) == "hour"
+    h = client.get("/api/history?range=all&res=day").json()
+    assert h["resolution"] == "day" and 40 <= len(h["t"]) <= 47
+    assert h["series"]["temp_hi"][0] is not None and h["series"]["temp_lo"][0] is not None
+
+
+def test_history_series_agree_across_resolutions(client):
+    minute = client.get("/api/history?range=24h").json()
+    hourly = client.get("/api/history?range=24h&res=hour").json()
+    # Rain adds up the same whichever resolution is used, apart from the hours at the ends.
+    assert abs(sum(v or 0 for v in minute["series"]["rain"]) - sum(v or 0 for v in hourly["series"]["rain"])) < 1.0
+    assert max(hourly["series"]["gust"][1:-1]) <= max(minute["series"]["gust"]) + 0.01
+
+
+def test_custom_range_by_local_dates(client):
+    today = time.strftime("%Y-%m-%d", time.localtime(time.time() - 5 * 86400))
+    h = client.get(f"/api/history?range=custom&start={today}&end={today}").json()
+    assert h["resolution"] == "minute" and 1300 <= len(h["t"]) <= 1500
+    assert h["end"] - h["start"] in (86400, 86400 + 3600, 86400 - 3600)
+
+
+@pytest.mark.parametrize("query", ["range=bogus", "range=custom", "range=custom&start=nope",
+                                   "range=custom&start=2026-02-02&end=2026-01-01", "range=24h&res=week"])
+def test_bad_ranges_are_rejected(client, query):
+    assert client.get(f"/api/history?{query}").status_code in (400, 422)
+
+
+def test_wind_direction_average_wraps_through_north(data_dir):
+    conn = db.connect(data_dir / "weather.sqlite3", read_only=True)
+    import math
+
+    from webapp import queries
+
+    assert queries._degrees(math.sin(math.radians(350)) + math.sin(math.radians(10)),
+                            math.cos(math.radians(350)) + math.cos(math.radians(10)), 2) in (0, 360)
+    conn.close()
+
+
+def test_records_cover_the_edge_cases(client):
+    r = client.get("/api/records").json()
+    assert set(r) == {"month", "year", "all"}
+    allr = r["all"]
+    assert allr["hottest"]["value"] > allr["coldest"]["value"]
+    assert allr["strongest_gust"]["value"] >= 20
+    assert allr["wettest_day"]["value"] > 0 and allr["days"] >= 40
+
+
+def test_daily_table_by_month(client):
+    d = client.get("/api/daily").json()
+    assert d["months"] and d["month"] == d["months"][0] and d["days"]
+    first = d["days"][0]
+    assert first["high"] >= first["low"] and first["day"].startswith(d["month"])
+    other = client.get(f"/api/daily?month={d['months'][-1]}").json()
+    assert other["month"] == d["months"][-1]
+
+
+def test_csv_export(client):
+    r = client.get("/api/export.csv?range=24h")
+    assert r.headers["content-type"].startswith("text/csv")
+    assert "attachment" in r.headers["content-disposition"]
+    rows = list(csv.reader(io.StringIO(r.text)))
+    assert rows[0][:2] == ["time_local", "time_utc"] and "temp_f" in rows[0]
+    assert not any("indoor" in h or "temp2" in h for h in rows[0])
+    assert len(rows) > 1000 and all(len(row) == len(rows[0]) for row in rows)
+    assert rows[1][1].endswith("Z")
+
+
+def test_api_is_not_cached(client):
+    assert client.get("/api/current").headers["cache-control"] == "no-store"
+
+
+def test_database_missing_gives_503_but_health_stays_ok(tmp_path):
+    c = make_client(tmp_path)
+    assert c.get("/api/stations").status_code == 503
+    assert c.get("/health-web").status_code == 200

@@ -41,15 +41,15 @@ HOURLY_METRICS: dict[str, str] = {
 
 _READING_COLUMNS = ", ".join(f"{name} REAL" for name in WEATHER_FIELDS)
 
-_HOURLY_COLUMNS: list[str] = ["n"]
+HOURLY_COLUMNS: list[str] = ["n"]
 for _m in HOURLY_METRICS:
-    _HOURLY_COLUMNS += [f"{_m}_min", f"{_m}_max", f"{_m}_sum", f"{_m}_n"]
-_HOURLY_COLUMNS += ["wind_sum", "wind_n", "gust_max", "dir_sin", "dir_cos", "dir_n", "rain_in"]
+    HOURLY_COLUMNS += [f"{_m}_min", f"{_m}_max", f"{_m}_sum", f"{_m}_n"]
+HOURLY_COLUMNS += ["wind_sum", "wind_n", "gust_max", "dir_sin", "dir_cos", "dir_n", "rain_in"]
 
 _HOURLY_DDL = ",\n  ".join(
     f"{c} {'INTEGER' if c == 'n' or c.endswith('_n') else 'REAL'}"
     + (" NOT NULL DEFAULT 0" if c == "n" or c.endswith(("_n", "_sum", "_cos", "_sin", "rain_in")) else "")
-    for c in _HOURLY_COLUMNS
+    for c in HOURLY_COLUMNS
 )
 
 SCHEMA = f"""
@@ -135,9 +135,9 @@ def rain_delta(previous_daily: float | None, daily: float | None) -> float | Non
 
 
 def _hourly_upsert_sql() -> str:
-    cols = ["station_id", "hour_start", *_HOURLY_COLUMNS]
+    cols = ["station_id", "hour_start", *HOURLY_COLUMNS]
     sets = []
-    for c in _HOURLY_COLUMNS:
+    for c in HOURLY_COLUMNS:
         if c.endswith("_min"):
             sets.append(
                 f"{c} = CASE WHEN excluded.{c} IS NULL THEN hourly.{c} "
@@ -161,7 +161,7 @@ def _hourly_upsert_sql() -> str:
 _HOURLY_UPSERT = _hourly_upsert_sql()
 
 
-def _hourly_row(station_id: str, ts: int, v: dict[str, float | None], rain: float | None) -> list:
+def hourly_row(station_id: str, ts: int, v: dict[str, float | None], rain: float | None) -> list:
     row: list = [station_id, ts - ts % 3600, 1]
     for column in HOURLY_METRICS.values():
         x = v.get(column)
@@ -211,7 +211,7 @@ def ingest_reading(
                 *[v.get(name) for name in WEATHER_FIELDS],
             ),
         )
-        conn.execute(_HOURLY_UPSERT, _hourly_row(upload.station_id, upload.ts, v, delta))
+        conn.execute(_HOURLY_UPSERT, hourly_row(upload.station_id, upload.ts, v, delta))
     return new_station
 
 
@@ -227,7 +227,7 @@ def rebuild_hourly(conn: sqlite3.Connection, station_id: str | None = None) -> i
             args,
         ).fetchall():
             values = {name: row[name] for name in WEATHER_FIELDS}
-            conn.execute(_HOURLY_UPSERT, _hourly_row(row["station_id"], row["ts"], values, row["rain_delta_in"]))
+            conn.execute(_HOURLY_UPSERT, hourly_row(row["station_id"], row["ts"], values, row["rain_delta_in"]))
             count += 1
     return count
 
@@ -311,3 +311,75 @@ def snapshot(conn: sqlite3.Connection, backup_dir: Path, stamp: str, keep: int) 
     for old in sorted(backup_dir.glob("weather-*.sqlite3"))[:-keep]:
         old.unlink()
     return final
+
+
+# ---- Bulk loading and removal (test data, imports) ---------------------------------
+
+
+def insert_readings_bulk(
+    conn: sqlite3.Connection,
+    station_id: str,
+    rows,
+    source: str,
+    display_name: str | None = None,
+    batch_size: int = 20000,
+) -> int:
+    """Insert many readings quickly, with their hourly summaries.
+
+    `rows` yields (ts, values, rain_delta) in any order; `values` maps column names to
+    numbers or None. Raw request text is not stored. Returns the number of readings.
+    """
+    columns = ", ".join(WEATHER_FIELDS)
+    marks = ", ".join("?" * len(WEATHER_FIELDS))
+    insert_sql = (
+        f"INSERT INTO readings (station_id, ts, received_at, source, raw_query, rain_delta_in, {columns}) "
+        f"VALUES (?, ?, ?, ?, NULL, ?, {marks})"
+    )
+    total, first, last = 0, None, None
+    batch: list[tuple] = []
+
+    def flush() -> None:
+        reading_rows = [
+            (station_id, ts, ts, source, rain, *[v.get(name) for name in WEATHER_FIELDS]) for ts, v, rain in batch
+        ]
+        with conn:
+            conn.executemany(insert_sql, reading_rows)
+            conn.executemany(_HOURLY_UPSERT, [hourly_row(station_id, ts, v, rain) for ts, v, rain in batch])
+
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO stations (id, display_name, first_seen, last_seen) VALUES (?, ?, ?, ?)",
+            (station_id, display_name or station_id, 0, 0),
+        )
+    for item in rows:
+        batch.append(item)
+        total += 1
+        first = item[0] if first is None else min(first, item[0])
+        last = item[0] if last is None else max(last, item[0])
+        if len(batch) >= batch_size:
+            flush()
+            batch = []
+    if batch:
+        flush()
+    if total:
+        with conn:
+            conn.execute(
+                "UPDATE stations SET first_seen = CASE WHEN first_seen = 0 THEN ? ELSE MIN(first_seen, ?) END, "
+                "last_seen = MAX(last_seen, ?) WHERE id = ?",
+                (first, first, last, station_id),
+            )
+    return total
+
+
+def delete_station_data(conn: sqlite3.Connection, station_id: str) -> dict[str, int]:
+    """Remove a station and everything stored for it. Returns rows removed per table."""
+    removed = {}
+    with conn:
+        for table, column in (
+            ("readings", "station_id"),
+            ("hourly", "station_id"),
+            ("wu_queue", "station_id"),
+            ("stations", "id"),
+        ):
+            removed[table] = conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (station_id,)).rowcount
+    return removed

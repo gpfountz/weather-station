@@ -66,8 +66,8 @@ def create_app(cfg: Config) -> FastAPI:
         # The same body Weather Underground returns, so the console is satisfied at once.
         return PlainTextResponse("success\n")
 
-    @app.get("/healthz")
-    def healthz() -> PlainTextResponse:
+    @app.get("/health-proxy")
+    def health_proxy_process() -> PlainTextResponse:
         return PlainTextResponse("ok\n")
 
     @app.get("/health")
