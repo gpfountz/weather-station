@@ -53,7 +53,7 @@ def test_receiver_process_serves_uploads_and_keeps_the_password_out_of_its_outpu
     try:
         def up():
             try:
-                return urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1).status == 200
+                return urllib.request.urlopen(f"http://127.0.0.1:{port}/health-proxy", timeout=1).status == 200
             except OSError:
                 return False
 
