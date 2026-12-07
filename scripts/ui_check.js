@@ -23,9 +23,9 @@ const sizes = { phone: [390, 844], ipad: [820, 1180], desktop: [1440, 900] };
       await page.waitForFunction(() => document.getElementById("t-temp").textContent !== "--");
       for (const view of ["now", "history", "records"]) {
         await page.click(`#tab-${view}`);
-        await page.waitForTimeout(600);
-        if (view === "history" && !(await page.locator("#charts svg path").count())) fail(`${name} ${scheme}: no chart drawn`);
-        if (view === "records" && !(await page.locator("#records tr").count())) fail(`${name} ${scheme}: no records`);
+        const ready = { now: "#g-temp .g-bar", history: "#charts svg path", records: "#records tr" }[view];
+        await page.waitForSelector(ready, { timeout: 10000 }).catch(() => fail(`${name} ${scheme}: ${view} never showed ${ready}`));
+        await page.waitForTimeout(300);
         if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) fail(`${name} ${scheme} ${view}: horizontal overflow`);
         await page.screenshot({ path: `${out}/${name}-${scheme}-${view}.png`, fullPage: true });
       }
