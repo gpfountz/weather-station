@@ -69,7 +69,7 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
     ts = row["ts"]
     day_start = local_day_start(ts, zone)
     day = conn.execute(
-        "SELECT MAX(windgustmph) AS gust, MAX(windspeedmph) AS wind, MAX(tempf) AS hi, MIN(tempf) AS lo FROM readings "
+        "SELECT MAX(windgustmph) AS gust, MAX(windspeedmph) AS wind, MIN(windgustmph) AS gust_lo, MIN(windspeedmph) AS wind_lo, MAX(tempf) AS hi, MIN(tempf) AS lo FROM readings "
         "WHERE station_id = ? AND ts >= ? AND ts <= ?",
         (station, day_start, ts),
     ).fetchone()
@@ -99,6 +99,8 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "gust": row["windgustmph"],
         "gust_today": day["gust"],
         "wind_max_today": day["wind"],
+        "wind_min_today": day["wind_lo"],
+        "gust_min_today": day["gust_lo"],
         "wind_dir": row["winddir"],
         "wind_compass": compass_point(row["winddir"]),
         "pressure": row["baromin"],

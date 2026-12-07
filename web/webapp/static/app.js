@@ -138,10 +138,10 @@ function drawGauges(c) {
     band: { lo: 30, hi: 60, dashed: true }, labels: ["Dry", "dashed = comfort", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent` });
   const top = Math.max(20, Math.ceil(r.gust_max || 0), Math.ceil(c.gust || 0));
   // Speed and gust get separate bars on the same scale, so they can be compared by eye.
-  drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind,
-    labels: ["0", "wind speed", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour on a scale from 0 to ${top}` });
-  drawGauge("g-gust", { min: 0, max: top, stops: WIND_STOPS, value: c.gust,
-    labels: ["0", "gust", `${top} mph`], label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}` });
+  drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind, band: { lo: c.wind_min_today, hi: c.wind_max_today },
+    labels: ["0", "outline = today", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour on a scale from 0 to ${top}` });
+  drawGauge("g-gust", { min: 0, max: top, stops: WIND_STOPS, value: c.gust, band: { lo: c.gust_min_today, hi: c.gust_today },
+    labels: ["0", "outline = today", `${top} mph`], label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}` });
   // Rain rate: fixed 0 to 2 in/h, light to dark blue. Daily total: 0 to the wettest day of the last 30 days (at least 0.5 in).
   drawGauge("g-rainrate", { min: 0, max: 2, stops: [[0, "#bfe3f7"], [0.3, "#5aaee6"], [1, "#2f6fe4"], [2, "#14308f"]], value: c.rain_rate,
     labels: ["Light", "Moderate", "Heavy"], label: `Rain rate ${num(c.rain_rate, 2)} inches per hour on a scale from 0 to 2` });
