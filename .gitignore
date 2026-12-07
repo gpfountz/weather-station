@@ -1,0 +1,12 @@
+# Real configuration, secrets and data live here on the NAS and are never committed.
+/config/
+/data/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
