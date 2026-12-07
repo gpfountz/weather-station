@@ -35,6 +35,7 @@
     <article class="tile tile-temp">
       <h2>Outdoor temperature</h2>
       <p class="big"><span id="t-temp">--</span><small>&deg;F</small></p>
+      <div class="gauge" id="g-temp"></div>
       <dl class="facts">
         <div><dt>Feels like</dt><dd id="t-feels">--</dd></div>
         <div><dt>High today</dt><dd id="t-hi">--</dd></div>
@@ -44,12 +45,13 @@
     <article class="tile">
       <h2>Humidity and dew point</h2>
       <p class="big"><span id="t-hum">--</span><small>%</small></p>
+      <div class="gauge" id="g-hum"></div>
       <dl class="facts"><div><dt>Dew point</dt><dd id="t-dew">--</dd></div></dl>
     </article>
     <article class="tile tile-wind">
       <h2>Wind</h2>
       <div class="wind">
-        <svg id="compass" viewBox="-100 -100 200 200" role="img" aria-label="Wind direction"></svg>
+        <svg id="compass" viewBox="-116 -116 232 232" role="img" aria-label="Wind direction"></svg>
         <div>
           <p class="big"><span id="t-wind">--</span><small>mph</small></p>
           <p class="sub" id="t-dir">--</p>
@@ -59,10 +61,12 @@
           </dl>
         </div>
       </div>
+      <div class="gauge" id="g-wind"></div>
     </article>
     <article class="tile">
       <h2>Pressure</h2>
       <p class="big"><span id="t-baro">--</span><small>inHg</small></p>
+      <div class="gauge" id="g-baro"></div>
       <dl class="facts">
         <div><dt>3 hour trend</dt><dd id="t-trend">--</dd></div>
         <div><dt>3 hour change</dt><dd id="t-trendv">--</dd></div>
@@ -82,7 +86,9 @@
     <article class="tile">
       <h2>Sun</h2>
       <p class="big"><span id="t-uv">--</span><small>UV index</small></p>
+      <div class="gauge" id="g-uv"></div>
       <dl class="facts"><div><dt>Solar radiation</dt><dd id="t-solar">--</dd></div></dl>
+      <div class="gauge" id="g-solar"></div>
     </article>
   </div>
 </section>

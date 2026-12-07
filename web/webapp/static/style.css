@@ -5,12 +5,13 @@
   --bg: #f4f6f8; --panel: #ffffff; --ink: #17202a; --muted: #5b6773; --line: #d9dfe5;
   --accent: #1b5fc4; --c1: #c2410c; --c2: #1d6fd1; --c3: #0f766e; --c4: #7c3aed; --c5: #b45309;
   --band: rgba(194, 65, 12, .16); --ok: #1b7f3b; --warn: #a15c00;
-  --radius: 12px; --gap: 14px;
+  --radius: 12px; --gap: 14px; --g-line: rgba(0,0,0,.28); --g-band: #17202a;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #0f1419; --panel: #182028; --ink: #e8edf2; --muted: #9aa7b4; --line: #2b3641;
     --accent: #6ea8ff; --c1: #ff9a62; --c2: #6ea8ff; --c3: #4fd1c5; --c4: #b794f6; --c5: #f6c453;
+    --g-line: rgba(255,255,255,.35); --g-band: #ffffff;
     --band: rgba(255, 154, 98, .2); --ok: #5ad17f; --warn: #f2b84b;
   }
 }
@@ -53,7 +54,7 @@ dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-nume
 #compass { width: 140px; height: 140px; flex: none; }
 #compass .ring { fill: none; stroke: var(--line); stroke-width: 2; }
 #compass .tick { stroke: var(--muted); stroke-width: 1.5; }
-#compass text { fill: var(--muted); font-size: 16px; text-anchor: middle; dominant-baseline: central; }
+#compass text { fill: var(--muted); font-size: 18px; text-anchor: middle; dominant-baseline: central; }
 #compass .arrow { fill: var(--accent); transition: transform .6s; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 4px 0 8px; }
 .ranges { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -90,3 +91,19 @@ dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-nume
 @media (prefers-reduced-motion: reduce) { #compass .arrow { transition: none; } }
 .records .table { min-width: 0; }
 .records .table td:last-child { white-space: normal; }
+
+.gauge { margin: 10px 0 4px; }
+.gauge .g-marks { position: relative; height: 12px; }
+.gauge .g-tri { position: absolute; top: 1px; width: 0; height: 0; transform: translateX(-50%);
+  border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid var(--ink); }
+.gauge .g-trend { position: absolute; top: -4px; margin-left: 11px; font-size: .95rem; line-height: 1; color: var(--ink); }
+.gauge .g-trend.flip { margin-left: 0; transform: translateX(calc(-100% - 11px)); }
+.gauge .g-bar { position: relative; height: 14px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--g-line); }
+.gauge .g-band { position: absolute; top: -2px; bottom: -2px; border: 2px solid var(--g-band); border-radius: 8px; box-sizing: border-box; }
+.gauge .g-band.dashed { border-style: dashed; }
+.gauge .g-gust { position: absolute; bottom: 1px; width: 0; height: 0; transform: translateX(-50%);
+  border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 7px solid var(--ink);
+  filter: drop-shadow(0 0 1px var(--panel)); }
+.gauge .g-labels { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: .78rem; color: var(--muted); }
+.gauge .g-labels span:nth-child(2) { flex: 1; text-align: center; min-width: 0; }
+.tile-wind .gauge { margin-top: 14px; }

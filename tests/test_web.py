@@ -57,6 +57,8 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
                 "pressure", "pressure_trend", "rain_rate", "rain_daily", "rain_weekly", "rain_monthly",
                 "rain_yearly", "rain_total", "uv", "solar"):
         assert key in c
+    span = c["range_30d"]
+    assert span["temp_lo"] <= c["temp"] <= span["temp_hi"] and span["gust_max"] >= c["gust_today"] - 0.5
     assert not any("indoor" in k or "temp2" in k or "humidity2" in k for k in c)
     assert c["gust_today"] >= c["gust"] - 0.001 or c["gust_today"] >= 0
 
