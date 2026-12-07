@@ -134,13 +134,18 @@ function drawGauges(c) {
   drawGauge("g-hum", { min: 0, max: 100, stops: [[0, "#d8b988"], [45, "#5cb85c"], [100, "#3a86d8"]], value: c.humidity,
     band: { lo: 30, hi: 60, dashed: true }, labels: ["Dry", "dashed = comfort", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent` });
   const top = Math.max(20, Math.ceil(r.gust_max || 0), Math.ceil(c.gust || 0));
-  drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind, gust: c.gust,
-    labels: ["0", "30 day top gust", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour, gust ${num(c.gust)}` });
+  // Speed and gust get separate bars on the same scale, so they can be compared by eye.
+  drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind,
+    labels: ["0", "wind speed", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour on a scale from 0 to ${top}` });
+  drawGauge("g-gust", { min: 0, max: top, stops: WIND_STOPS, value: c.gust,
+    labels: ["0", "gust, scale is the 30 day top gust", `${top} mph`], label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}` });
   drawGauge("g-baro", { min: 28.5, max: 31, stops: [[28.5, "#7b4fc4"], [29.75, "#9aa3ad"], [31, "#f2c94c"]], value: c.pressure,
     trend: TREND_ARROW[c.pressure_trend], labels: ["Stormy", "Change", "Fair"], label: `Pressure ${num(c.pressure, 2)} inches, ${c.pressure_trend || "no trend"}` });
   drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, labels: ["0", "", "11+"], label: `UV index ${num(c.uv, 0)}` });
-  drawGauge("g-solar", { min: 0, max: 1200, stops: [[0, "#4a5a7a"], [300, "#8fb4e8"], [600, "#f2c94c"], [1200, "#f08a3c"]], value: c.solar,
-    labels: ["0", "W/m\u00b2", "1200"], label: `Solar radiation ${num(c.solar, 0)} watts per square metre` });
+  // Solar radiation: 0 to the 30 day peak (at least 300), so winter readings are not squashed against zero.
+  const sun = Math.max(300, Math.ceil((r.solar_max || 0) / 50) * 50, Math.ceil((c.solar || 0) / 50) * 50);
+  drawGauge("g-solar", { min: 0, max: sun, stops: [[0, "#4a5a7a"], [0.25 * sun, "#8fb4e8"], [0.5 * sun, "#f2c94c"], [sun, "#f08a3c"]], value: c.solar,
+    labels: ["0", "30 day peak", `${sun}`], label: `Solar radiation ${num(c.solar, 0)} watts per square metre on a scale from 0 to ${sun}` });
 }
 
 const TREND = { rising: "Rising", falling: "Falling", steady: "Steady" };

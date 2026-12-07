@@ -107,3 +107,4 @@ dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-nume
 .gauge .g-labels { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: .78rem; color: var(--muted); }
 .gauge .g-labels span:nth-child(2) { flex: 1; text-align: center; min-width: 0; }
 .tile-wind .gauge { margin-top: 14px; }
+.tile-wind .gauge + .gauge { margin-top: 10px; }
