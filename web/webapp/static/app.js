@@ -112,8 +112,11 @@ function drawGauge(id, spec) {
   const trend = spec.trend ? `<b class="g-trend${at > 82 ? " flip" : ""}" style="left:${at}%">${spec.trend}</b>` : "";
   host.setAttribute("role", "img");
   host.setAttribute("aria-label", spec.label);
-  host.innerHTML = `<div class="g-marks"><i class="g-tri" style="left:${at}%"></i>${trend}</div>`
-    + `<div class="g-bar" style="background:${gradient(spec.min, spec.max, spec.stops, spec.hard)}">${band}${gust}</div>`
+  const bar = spec.fill
+    ? `<div class="g-bar g-track"><i class="g-fill" style="width:${at}%;background:${gradient(spec.min, spec.max, spec.stops, spec.hard)};background-size:${at ? (10000 / at).toFixed(1) : 100}% 100%"></i></div>`
+    : `<div class="g-marks"><i class="g-tri" style="left:${at}%"></i>${trend}</div>`
+      + `<div class="g-bar" style="background:${gradient(spec.min, spec.max, spec.stops, spec.hard)}">${band}${gust}</div>`;
+  host.innerHTML = bar
     + `<div class="g-labels"><span>${spec.labels[0]}</span><span>${spec.labels[1]}</span><span>${spec.labels[2]}</span></div>`;
 }
 
@@ -139,6 +142,12 @@ function drawGauges(c) {
     labels: ["0", "wind speed", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour on a scale from 0 to ${top}` });
   drawGauge("g-gust", { min: 0, max: top, stops: WIND_STOPS, value: c.gust,
     labels: ["0", "gust", `${top} mph`], label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}` });
+  // Rain rate: fixed 0 to 2 in/h, light to dark blue. Daily total: 0 to the wettest day of the last 30 days (at least 0.5 in).
+  drawGauge("g-rainrate", { min: 0, max: 2, stops: [[0, "#bfe3f7"], [0.3, "#5aaee6"], [1, "#2f6fe4"], [2, "#14308f"]], value: c.rain_rate,
+    labels: ["Light", "Moderate", "Heavy"], label: `Rain rate ${num(c.rain_rate, 2)} inches per hour on a scale from 0 to 2` });
+  const wet = Math.max(0.5, Math.ceil((r.rain_day_max || 0) * 10) / 10, Math.ceil((c.rain_daily || 0) * 10) / 10);
+  drawGauge("g-rainday", { min: 0, max: wet, stops: [[0, "#bfe3f7"], [wet, "#2f6fe4"]], value: c.rain_daily, fill: true,
+    labels: ["0", `today ${num(c.rain_daily, 2)} in`, `${num(wet, 1)} in`], label: `Rain today ${num(c.rain_daily, 2)} inches on a scale from 0 to ${num(wet, 1)}, the wettest day in 30 days` });
   drawGauge("g-baro", { min: 28.5, max: 31, stops: [[28.5, "#7b4fc4"], [29.75, "#9aa3ad"], [31, "#f2c94c"]], value: c.pressure,
     trend: TREND_ARROW[c.pressure_trend], labels: ["Stormy", "Change", "Fair"], label: `Pressure ${num(c.pressure, 2)} inches, ${c.pressure_trend || "no trend"}` });
   drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, labels: ["0", "", "11+"], label: `UV index ${num(c.uv, 0)}` });
@@ -166,8 +175,8 @@ function renderCurrent(c) {
   $("t-trend").textContent = TREND[c.pressure_trend] || "--";
   const ch = c.pressure_change_3h;
   $("t-trendv").textContent = ch === null ? "--" : `${ch > 0 ? "+" : ""}${ch.toFixed(2)} inHg`;
-  $("t-rainday").textContent = num(c.rain_daily, 2);
-  $("t-rainrate").textContent = `${num(c.rain_rate, 2)} in/h`;
+  $("t-rainday").textContent = `${num(c.rain_daily, 2)} in`;
+  $("t-rainrate").textContent = num(c.rain_rate, 2);
   $("t-rainweek").textContent = `${num(c.rain_weekly, 2)} in`;
   $("t-rainmonth").textContent = `${num(c.rain_monthly, 2)} in`;
   $("t-rainyear").textContent = `${num(c.rain_yearly, 2)} in`;

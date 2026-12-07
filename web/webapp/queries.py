@@ -83,6 +83,7 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "WHERE station_id = ? AND hour_start >= ? AND hour_start <= ?",
         (station, ts - 30 * 86400, ts),
     ).fetchone()
+    wet_days = [d["rain"] for d in daily_summaries(conn, station, zone, ts - 30 * 86400, ts) if d["rain"] is not None]
     change = row["baromin"] - earlier["baromin"] if earlier and row["baromin"] is not None else None
     wind = row["windspeedmph"]
     return {
@@ -103,7 +104,8 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "pressure": row["baromin"],
         "pressure_change_3h": _r(change, 3),
         "pressure_trend": pressure_trend(change),
-        "range_30d": {"temp_lo": span["lo"], "temp_hi": span["hi"], "gust_max": span["gust"], "solar_max": span["solar"]},
+        "range_30d": {"temp_lo": span["lo"], "temp_hi": span["hi"], "gust_max": span["gust"], "solar_max": span["solar"],
+                      "rain_day_max": max(wet_days, default=None)},
         "temp_high_today": day["hi"],
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
