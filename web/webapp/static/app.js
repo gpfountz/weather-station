@@ -56,20 +56,91 @@ function showBanner(text) {
 function drawCompass(deg) {
   const svg = $("compass");
   if (!svg.firstChild) {
-    let marks = '<circle class="ring" r="92"/>';
+    let marks = '<circle class="ring" r="88"/>';
     for (let i = 0; i < 16; i++) {
       const a = (i * 22.5 * Math.PI) / 180, long = i % 4 === 0;
-      const r1 = long ? 78 : 84;
-      marks += `<line class="tick" x1="${(r1 * Math.sin(a)).toFixed(1)}" y1="${(-r1 * Math.cos(a)).toFixed(1)}" x2="${(92 * Math.sin(a)).toFixed(1)}" y2="${(-92 * Math.cos(a)).toFixed(1)}"/>`;
+      const r1 = long ? 72 : 80;
+      marks += `<line class="tick" x1="${(r1 * Math.sin(a)).toFixed(1)}" y1="${(-r1 * Math.cos(a)).toFixed(1)}" x2="${(88 * Math.sin(a)).toFixed(1)}" y2="${(-88 * Math.cos(a)).toFixed(1)}"/>`;
     }
-    marks += '<text y="-62">N</text><text x="62">E</text><text y="62">S</text><text x="-62">W</text>';
-    marks += '<g class="arrow" id="arrow"><path d="M0 -50 L11 -22 L0 -30 L-11 -22 Z"/><path d="M0 -30 L0 40" stroke="currentColor" stroke-width="0"/></g>';
+    marks += '<text y="-103">N</text><text x="103">E</text><text y="103">S</text><text x="-103">W</text>';
+    // The wind blows from the rim towards the centre, so the arrow sits on the side the wind comes from and points inward.
+    marks += '<g class="arrow" id="arrow"><path d="M0 -26 L12 -66 L0 -57 L-12 -66 Z"/></g>';
     svg.innerHTML = marks;
   }
   const arrow = $("arrow");
   arrow.style.display = deg === null ? "none" : "";
   if (deg !== null) arrow.setAttribute("transform", `rotate(${deg})`);
   svg.setAttribute("aria-label", deg === null ? "Wind direction unknown" : `Wind from ${deg} degrees`);
+}
+
+// ---------------------------------------------------------------- gauges
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+function colorAt(stops, v) {
+  if (v <= stops[0][0]) return hex(stops[0][1]);
+  for (let i = 1; i < stops.length; i++) {
+    if (v <= stops[i][0]) {
+      const [v0, c0] = [stops[i - 1][0], hex(stops[i - 1][1])], [v1, c1] = [stops[i][0], hex(stops[i][1])];
+      const f = (v - v0) / (v1 - v0);
+      return c0.map((x, k) => Math.round(x + (c1[k] - x) * f));
+    }
+  }
+  return hex(stops[stops.length - 1][1]);
+}
+const pct = (v, min, max) => Math.min(100, Math.max(0, ((v - min) / (max - min)) * 100));
+function gradient(min, max, stops, hard) {
+  if (hard) {  // stops are [start value, colour] bands with sharp edges
+    const parts = stops.map(([v, c], i) => {
+      const a = pct(v, min, max), b = i + 1 < stops.length ? pct(stops[i + 1][0], min, max) : 100;
+      return `${c} ${a.toFixed(2)}% ${b.toFixed(2)}%`;
+    });
+    return `linear-gradient(to right, ${parts.join(", ")})`;
+  }
+  const n = 24, parts = [];
+  for (let i = 0; i <= n; i++) parts.push(`rgb(${colorAt(stops, min + ((max - min) * i) / n).join(",")}) ${((i / n) * 100).toFixed(1)}%`);
+  return `linear-gradient(to right, ${parts.join(", ")})`;
+}
+/* spec: {min, max, stops, hard, value, labels:[left, middle, right], band:{lo,hi,dashed}, gust, trend, label}
+   The bar is a rounded gradient with a triangle above it at the current value. */
+function drawGauge(id, spec) {
+  const host = $(id);
+  if (spec.value === null || spec.value === undefined) { host.hidden = true; return; }
+  host.hidden = false;
+  const at = pct(spec.value, spec.min, spec.max);
+  const band = spec.band && spec.band.lo !== null && spec.band.hi !== null
+    ? `<i class="g-band${spec.band.dashed ? " dashed" : ""}" style="left:${pct(spec.band.lo, spec.min, spec.max)}%;width:${Math.max(1.5, pct(spec.band.hi, spec.min, spec.max) - pct(spec.band.lo, spec.min, spec.max))}%"></i>` : "";
+  const gust = spec.gust === null || spec.gust === undefined ? "" : `<i class="g-gust" style="left:${pct(spec.gust, spec.min, spec.max)}%"></i>`;
+  const trend = spec.trend ? `<b class="g-trend${at > 82 ? " flip" : ""}" style="left:${at}%">${spec.trend}</b>` : "";
+  host.setAttribute("role", "img");
+  host.setAttribute("aria-label", spec.label);
+  host.innerHTML = `<div class="g-marks"><i class="g-tri" style="left:${at}%"></i>${trend}</div>`
+    + `<div class="g-bar" style="background:${gradient(spec.min, spec.max, spec.stops, spec.hard)}">${band}${gust}</div>`
+    + `<div class="g-labels"><span>${spec.labels[0]}</span><span>${spec.labels[1]}</span><span>${spec.labels[2]}</span></div>`;
+}
+
+const TEMP_STOPS = [[32, "#2f6fe4"], [46, "#4fc0a8"], [62, "#f2c94c"], [78, "#f08a3c"], [90, "#e0392f"]];
+const WIND_STOPS = [[0, "#4fc0a8"], [12, "#a8d65a"], [20, "#f2c94c"], [30, "#f08a3c"], [45, "#e0392f"]];
+const UV_BANDS = [[0, "#4caf50"], [3, "#f2d03b"], [6, "#f28c28"], [8, "#e0392f"], [11, "#8e44ad"]];
+const TREND_ARROW = { rising: "\u2191", falling: "\u2193", steady: "\u2192" };
+
+function drawGauges(c) {
+  // Temperature: the bar spans the 30 day low to high, but the colours stay tied to real temperatures.
+  const r = c.range_30d || {};
+  let lo = Math.min(...[r.temp_lo, c.temp_low_today, c.temp].filter((v) => v !== null && v !== undefined)) - 2;
+  let hi = Math.max(...[r.temp_hi, c.temp_high_today, c.temp].filter((v) => v !== null && v !== undefined)) + 2;
+  lo = Math.floor(lo); hi = Math.ceil(hi);
+  if (hi - lo < 20) { const mid = (hi + lo) / 2; lo = Math.floor(mid - 10); hi = Math.ceil(mid + 10); }
+  drawGauge("g-temp", { min: lo, max: hi, stops: TEMP_STOPS, value: c.temp, band: { lo: c.temp_low_today, hi: c.temp_high_today },
+    labels: [`${lo}\u00b0`, "outline = today", `${hi}\u00b0`], label: `Temperature ${num(c.temp)} degrees on a scale from ${lo} to ${hi}, the 30 day range; the outline is today's low to high` });
+  drawGauge("g-hum", { min: 0, max: 100, stops: [[0, "#d8b988"], [45, "#5cb85c"], [100, "#3a86d8"]], value: c.humidity,
+    band: { lo: 30, hi: 60, dashed: true }, labels: ["Dry", "dashed = comfort", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent` });
+  const top = Math.max(20, Math.ceil(r.gust_max || 0), Math.ceil(c.gust || 0));
+  drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind, gust: c.gust,
+    labels: ["0", "30 day top gust", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour, gust ${num(c.gust)}` });
+  drawGauge("g-baro", { min: 28.5, max: 31, stops: [[28.5, "#7b4fc4"], [29.75, "#9aa3ad"], [31, "#f2c94c"]], value: c.pressure,
+    trend: TREND_ARROW[c.pressure_trend], labels: ["Stormy", "Change", "Fair"], label: `Pressure ${num(c.pressure, 2)} inches, ${c.pressure_trend || "no trend"}` });
+  drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, labels: ["0", "", "11+"], label: `UV index ${num(c.uv, 0)}` });
+  drawGauge("g-solar", { min: 0, max: 1200, stops: [[0, "#4a5a7a"], [300, "#8fb4e8"], [600, "#f2c94c"], [1200, "#f08a3c"]], value: c.solar,
+    labels: ["0", "W/m\u00b2", "1200"], label: `Solar radiation ${num(c.solar, 0)} watts per square metre` });
 }
 
 const TREND = { rising: "Rising", falling: "Falling", steady: "Steady" };
@@ -97,7 +168,8 @@ function renderCurrent(c) {
   $("t-raintotal").textContent = `${num(c.rain_total, 2)} in`;
   $("t-uv").textContent = num(c.uv, 0);
   $("t-solar").textContent = `${num(c.solar, 0)} W/m²`;
-  $("updated").textContent = `Updated ${fmtFull(c.ts)} (${ago(c.age_seconds)})`;
+  $("updated").textContent = `Updated ${fmtFull(c.ts)}`;
+  drawGauges(c);
   showBanner(c.stale ? `No reading from this station for ${ago(c.age_seconds).replace(" ago", "")}. The figures below are the last ones received.` : "");
 }
 

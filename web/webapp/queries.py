@@ -78,6 +78,11 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "ORDER BY ABS(ts - ?) LIMIT 1",
         (station, ts - 10800 - 600, ts - 10800 + 600, ts - 10800),
     ).fetchone()
+    span = conn.execute(
+        "SELECT MIN(temp_min) AS lo, MAX(temp_max) AS hi, MAX(gust_max) AS gust FROM hourly "
+        "WHERE station_id = ? AND hour_start >= ? AND hour_start <= ?",
+        (station, ts - 30 * 86400, ts),
+    ).fetchone()
     change = row["baromin"] - earlier["baromin"] if earlier and row["baromin"] is not None else None
     wind = row["windspeedmph"]
     return {
@@ -97,6 +102,7 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "pressure": row["baromin"],
         "pressure_change_3h": _r(change, 3),
         "pressure_trend": pressure_trend(change),
+        "range_30d": {"temp_lo": span["lo"], "temp_hi": span["hi"], "gust_max": span["gust"]},
         "temp_high_today": day["hi"],
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
