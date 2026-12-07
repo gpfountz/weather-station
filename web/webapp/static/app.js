@@ -113,7 +113,7 @@ function drawGauge(id, spec) {
   host.setAttribute("role", "img");
   host.setAttribute("aria-label", spec.label);
   const bar = spec.fill
-    ? `<div class="g-bar g-track"><i class="g-fill" style="width:${at}%;background:${gradient(spec.min, spec.max, spec.stops, spec.hard)};background-size:${at ? (10000 / at).toFixed(1) : 100}% 100%"></i></div>`
+    ? `<div class="g-marks"><i class="g-tri" style="left:${at}%"></i></div><div class="g-bar g-track"><i class="g-fill" style="width:${at}%;background:${gradient(spec.min, spec.max, spec.stops, spec.hard)};background-size:${at ? (10000 / at).toFixed(1) : 100}% 100%"></i></div>`
     : `<div class="g-marks"><i class="g-tri" style="left:${at}%"></i>${trend}</div>`
       + `<div class="g-bar" style="background:${gradient(spec.min, spec.max, spec.stops, spec.hard)}">${band}${gust}</div>`;
   host.innerHTML = bar
