@@ -20,17 +20,18 @@
     <h1 id="title">Weather station</h1>
     <p id="updated" class="sub" aria-live="polite">Loading</p>
   </div>
-  <label class="picker" id="picker-wrap" hidden>
-    <span class="sr">Station</span>
-    <select id="station"></select>
-  </label>
+  <div class="head-actions">
+    <label class="picker" id="picker-wrap" hidden>
+      <span class="sr">Station</span>
+      <select id="station"></select>
+    </label>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" id="tab-now" data-view="now" aria-selected="true">Now</button>
+      <button role="tab" id="tab-history" data-view="history" aria-selected="false">History</button>
+      <button role="tab" id="tab-records" data-view="records" aria-selected="false">Records</button>
+    </nav>
+  </div>
 </header>
-
-<nav class="tabs" role="tablist" aria-label="Sections">
-  <button role="tab" id="tab-now" data-view="now" aria-selected="true">Now</button>
-  <button role="tab" id="tab-history" data-view="history" aria-selected="false">History</button>
-  <button role="tab" id="tab-records" data-view="records" aria-selected="false">Records</button>
-</nav>
 
 <div id="banner" class="banner" role="status" hidden></div>
 
