@@ -69,7 +69,7 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
     ts = row["ts"]
     day_start = local_day_start(ts, zone)
     day = conn.execute(
-        "SELECT MAX(windgustmph) AS gust, MAX(windspeedmph) AS wind, MIN(windgustmph) AS gust_lo, MIN(windspeedmph) AS wind_lo, MAX(tempf) AS hi, MIN(tempf) AS lo FROM readings "
+        "SELECT MAX(windgustmph) AS gust, MAX(windspeedmph) AS wind, MIN(windgustmph) AS gust_lo, MIN(windspeedmph) AS wind_lo, MAX(tempf) AS hi, MIN(tempf) AS lo, MAX(humidity) AS hum_hi, MIN(humidity) AS hum_lo, MAX(dewptf) AS dew_hi, MIN(dewptf) AS dew_lo FROM readings "
         "WHERE station_id = ? AND ts >= ? AND ts <= ?",
         (station, day_start, ts),
     ).fetchone()
@@ -109,6 +109,10 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "range_30d": {"temp_lo": span["lo"], "temp_hi": span["hi"], "gust_max": span["gust"], "solar_max": span["solar"],
                       "rain_day_max": max(wet_days, default=None)},
         "temp_high_today": day["hi"],
+        "humidity_high_today": day["hum_hi"],
+        "humidity_low_today": day["hum_lo"],
+        "dew_point_high_today": day["dew_hi"],
+        "dew_point_low_today": day["dew_lo"],
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
         "rain_daily": row["dailyrainin"],

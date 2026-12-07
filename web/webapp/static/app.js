@@ -99,15 +99,15 @@ function gradient(min, max, stops, hard) {
   for (let i = 0; i <= n; i++) parts.push(`rgb(${colorAt(stops, min + ((max - min) * i) / n).join(",")}) ${((i / n) * 100).toFixed(1)}%`);
   return `linear-gradient(to right, ${parts.join(", ")})`;
 }
-/* spec: {min, max, stops, hard, value, labels:[left, middle, right], band:{lo,hi,dashed}, gust, trend, label}
+/* spec: {min, max, stops, hard, value, labels:[left, middle, right], band:{lo,hi,dashed} or bands:[...], gust, trend, label}
    The bar is a rounded gradient with a triangle above it at the current value. */
 function drawGauge(id, spec) {
   const host = $(id);
   if (spec.value === null || spec.value === undefined) { host.hidden = true; return; }
   host.hidden = false;
   const at = pct(spec.value, spec.min, spec.max);
-  const band = spec.band && spec.band.lo !== null && spec.band.hi !== null
-    ? `<i class="g-band${spec.band.dashed ? " dashed" : ""}" style="left:${pct(spec.band.lo, spec.min, spec.max)}%;width:${Math.max(1.5, pct(spec.band.hi, spec.min, spec.max) - pct(spec.band.lo, spec.min, spec.max))}%"></i>` : "";
+  const band = (spec.bands || (spec.band ? [spec.band] : [])).filter((b) => b.lo !== null && b.lo !== undefined && b.hi !== null && b.hi !== undefined)
+    .map((b) => `<i class="g-band${b.dashed ? " dashed" : ""}" style="left:${pct(b.lo, spec.min, spec.max)}%;width:${Math.max(1.5, pct(b.hi, spec.min, spec.max) - pct(b.lo, spec.min, spec.max))}%"></i>`).join("");
   const gust = spec.gust === null || spec.gust === undefined ? "" : `<i class="g-gust" style="left:${pct(spec.gust, spec.min, spec.max)}%"></i>`;
   const trend = spec.trend ? `<b class="g-trend${at > 82 ? " flip" : ""}" style="left:${at}%">${spec.trend}</b>` : "";
   host.setAttribute("role", "img");
@@ -135,7 +135,12 @@ function drawGauges(c) {
   drawGauge("g-temp", { min: lo, max: hi, stops: TEMP_STOPS, value: c.temp, band: { lo: c.temp_low_today, hi: c.temp_high_today },
     labels: [`${lo}\u00b0`, "outline = today", `${hi}\u00b0`], label: `Temperature ${num(c.temp)} degrees on a scale from ${lo} to ${hi}, the 30 day range; the outline is today's low to high` });
   drawGauge("g-hum", { min: 0, max: 100, stops: [[0, "#d8b988"], [45, "#5cb85c"], [100, "#3a86d8"]], value: c.humidity,
-    band: { lo: 30, hi: 60, dashed: true }, labels: ["Dry", "dashed = comfort", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent` });
+    bands: [{ lo: 30, hi: 60, dashed: true }, { lo: c.humidity_low_today, hi: c.humidity_high_today }],
+    labels: ["Dry", "solid today, dashed comfort", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent; the solid outline is today's range, the dashed outline the comfortable range 30 to 60` });
+  // Dew point: fixed 0 to 80 F, coloured by how the air feels (comfortable at 50-60, oppressive above 70).
+  drawGauge("g-dew", { min: 0, max: 80, value: c.dew_point, band: { lo: c.dew_point_low_today, hi: c.dew_point_high_today },
+    stops: [[0, "#d8b988"], [40, "#c9c27a"], [50, "#5cb85c"], [60, "#5cb85c"], [65, "#f2c94c"], [70, "#f08a3c"], [80, "#c0392b"]],
+    labels: ["Dry", "outline = today", "Oppressive"], label: `Dew point ${num(c.dew_point)} degrees on a scale from 0 to 80; comfortable at 50 to 60, oppressive above 70` });
   const top = Math.max(20, Math.ceil(r.gust_max || 0), Math.ceil(c.gust || 0));
   // Speed and gust get separate bars on the same scale, so they can be compared by eye.
   drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind, band: { lo: c.wind_min_today, hi: c.wind_max_today },
