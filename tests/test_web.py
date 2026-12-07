@@ -69,7 +69,7 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
     assert c["station"] == "TEST" and c["stale"] is False
     for key in ("temp", "feels_like", "dew_point", "humidity", "wind", "gust", "gust_today", "wind_compass",
                 "pressure", "pressure_trend", "rain_rate", "rain_daily", "rain_weekly", "rain_monthly",
-                "rain_yearly", "rain_total", "uv", "solar", "wind_max_today"):
+                "rain_yearly", "rain_total", "uv", "solar", "wind_max_today", "wind_min_today", "gust_min_today"):
         assert key in c
     span = c["range_30d"]
     assert span["temp_lo"] <= c["temp"] <= span["temp_hi"] and span["gust_max"] >= c["gust_today"] - 0.5 and span["solar_max"] > 0
