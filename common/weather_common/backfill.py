@@ -42,6 +42,7 @@ from zoneinfo import ZoneInfo
 
 from . import db
 from .config import load_config
+from .logs import setup_logging
 
 log = logging.getLogger(__name__)
 
@@ -264,8 +265,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.choices["probe"].add_argument("--date", required=True, help="YYYY-MM-DD")
     args = parser.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     cfg = load_config(args.config)
+    setup_logging("backfill", cfg.log_dir)  # data/logs/backfill.log, since a detached run has no terminal
     zone = ZoneInfo(cfg.timezone)
     conn = db.connect(cfg.db_path)
     db.init_db(conn)
@@ -304,7 +305,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.retry_empty:
         with conn:
             conn.execute("DELETE FROM backfill_days WHERE station_id = ? AND source = ? AND status = 'empty'", (station, SOURCE))
+    log.info("backfill starting for %s, back to %s", station, oldest)
     summary = run(conn, client, station, zone, today - timedelta(days=1), oldest, args.delay, args.max_requests)
+    log.info("backfill finished: %s", json.dumps(summary))
     print(json.dumps(summary, indent=1))
     return 0 if summary["stopped"] == "finished" else 2
 

@@ -56,7 +56,7 @@ sudo docker exec -d weather-station-proxy python -m weather_common.backfill run 
 sudo docker exec weather-station-proxy python -m weather_common.backfill status --station <ID>
 ```
 
-`probe` fetches one day and prints what came back (the key is masked) without storing anything. `run` goes newest to oldest, stops after 1400 requests or when the service keeps answering 429, and exits with status 2 in that case; run it again the next day. Rows are tagged `wu-history`. Values are 5 minute averages, so daily highs and lows from this period are slightly smoother than from live readings. Weekly, monthly, yearly and total rain are not in the history data and stay empty for these rows; daily rain is.
+`run` started with `-d` has no terminal, so follow it in `data/logs/backfill.log` (`tail -f data/logs/backfill.log` in the clone; the last line says why it stopped), with the `status` command, or with `sudo docker top weather-station-proxy`, which lists the process while it is running. `probe` fetches one day and prints what came back (the key is masked) without storing anything. `run` goes newest to oldest, stops after 1400 requests or when the service keeps answering 429, and exits with status 2 in that case; run it again the next day. Rows are tagged `wu-history`. Values are 5 minute averages, so daily highs and lows from this period are slightly smoother than from live readings. Weekly, monthly, yearly and total rain are not in the history data and stay empty for these rows; daily rain is.
 
 ## Health checks
 
