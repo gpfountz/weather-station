@@ -81,6 +81,17 @@ CREATE TABLE IF NOT EXISTS hourly (
   PRIMARY KEY (station_id, hour_start)
 ) WITHOUT ROWID;
 
+-- Days of past data loaded from an outside service, so a run can stop and resume.
+CREATE TABLE IF NOT EXISTS backfill_days (
+  station_id TEXT NOT NULL,
+  day        TEXT NOT NULL,   -- local date, YYYY-MM-DD
+  source     TEXT NOT NULL,
+  status     TEXT NOT NULL,   -- 'done' or 'empty'
+  rows       INTEGER NOT NULL,
+  done_at    INTEGER NOT NULL,
+  PRIMARY KEY (station_id, day, source)
+) WITHOUT ROWID;
+
 -- Forwards still owed to Weather Underground. A row lives until it is delivered or
 -- dropped, so a container restart does not lose it. It holds the real password
 -- until then, which Weather Underground needs.
@@ -383,3 +394,85 @@ def delete_station_data(conn: sqlite3.Connection, station_id: str) -> dict[str, 
         ):
             removed[table] = conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (station_id,)).rowcount
     return removed
+
+
+# ---- Loading past data -----------------------------------------------------------
+
+
+def first_live_ts(conn: sqlite3.Connection, station_id: str) -> int | None:
+    row = conn.execute(
+        "SELECT MIN(ts) FROM readings WHERE station_id = ? AND source = 'live'", (station_id,)
+    ).fetchone()
+    return row[0]
+
+
+def backfill_days(conn: sqlite3.Connection, station_id: str, source: str) -> dict[str, str]:
+    """Days already loaded from `source`, as {YYYY-MM-DD: status}."""
+    return {
+        r["day"]: r["status"]
+        for r in conn.execute(
+            "SELECT day, status FROM backfill_days WHERE station_id = ? AND source = ?", (station_id, source)
+        )
+    }
+
+
+def replace_history_day(
+    conn: sqlite3.Connection,
+    station_id: str,
+    day: str,
+    first_ts: int,
+    last_ts: int,
+    rows: list,
+    source: str,
+    display_name: str | None = None,
+) -> int:
+    """Store one local day of past readings, replacing any earlier load of the same day.
+
+    `rows` is a list of (ts, values, rain_delta) inside [first_ts, last_ts). The day's
+    hourly summaries are rebuilt from every stored reading in that span in the same
+    transaction, so a run that stops half way never leaves a double-counted hour.
+    """
+    columns = ", ".join(WEATHER_FIELDS)
+    marks = ", ".join("?" * len(WEATHER_FIELDS))
+    hour_first, hour_last = first_ts - first_ts % 3600, (last_ts + 3599) // 3600 * 3600
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO stations (id, display_name, first_seen, last_seen) VALUES (?, ?, 0, 0)",
+            (station_id, display_name or station_id),
+        )
+        conn.execute(
+            "DELETE FROM readings WHERE station_id = ? AND source = ? AND ts >= ? AND ts < ?",
+            (station_id, source, first_ts, last_ts),
+        )
+        conn.executemany(
+            f"INSERT INTO readings (station_id, ts, received_at, source, raw_query, rain_delta_in, {columns}) "
+            f"VALUES (?, ?, ?, ?, NULL, ?, {marks})",
+            [(station_id, ts, ts, source, rain, *[v.get(n) for n in WEATHER_FIELDS]) for ts, v, rain in rows],
+        )
+        conn.execute(
+            "DELETE FROM hourly WHERE station_id = ? AND hour_start >= ? AND hour_start < ?",
+            (station_id, hour_first, hour_last),
+        )
+        for r in conn.execute(
+            f"SELECT ts, rain_delta_in, {columns} FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? "
+            f"ORDER BY ts, id",
+            (station_id, hour_first, hour_last),
+        ).fetchall():
+            conn.execute(
+                _HOURLY_UPSERT,
+                hourly_row(station_id, r["ts"], {n: r[n] for n in WEATHER_FIELDS}, r["rain_delta_in"]),
+            )
+        conn.execute(
+            "INSERT OR REPLACE INTO backfill_days (station_id, day, source, status, rows, done_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (station_id, day, source, "done" if rows else "empty", len(rows), int(time.time())),
+        )
+        span = conn.execute(
+            "SELECT MIN(ts), MAX(ts) FROM readings WHERE station_id = ?", (station_id,)
+        ).fetchone()
+        if span[0] is not None:
+            conn.execute(
+                "UPDATE stations SET first_seen = ?, last_seen = MAX(last_seen, ?) WHERE id = ?",
+                (span[0], span[1], station_id),
+            )
+    return len(rows)
