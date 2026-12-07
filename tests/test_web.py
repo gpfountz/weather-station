@@ -56,6 +56,14 @@ def test_static_files_are_revalidated_every_load(client):
     assert client.get("/").headers["cache-control"] == "no-store"
 
 
+def test_icons_are_served(client):
+    page = client.get("/").text
+    assert "icon.svg" in page and "apple-touch-icon.png" in page
+    for path, kind in (("/favicon.ico", "image/"), ("/static/icons/icon.svg", "image/svg"), ("/static/icons/apple-touch-icon.png", "image/png")):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["content-type"].startswith(kind) and len(r.content) > 100
+
+
 def test_current_has_console_style_figures_and_no_indoor_values(client):
     c = client.get("/api/current").json()
     assert c["station"] == "TEST" and c["stale"] is False

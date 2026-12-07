@@ -171,5 +171,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def index(request: Request):
         return FileResponse(STATIC / "index.html", headers=NO_CACHE)
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return FileResponse(STATIC / "icons" / "favicon.ico", headers={"Cache-Control": "no-cache"})
+
     app.mount("/static", RevalidatedFiles(directory=STATIC), name="static")
     return app
