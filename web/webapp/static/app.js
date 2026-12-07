@@ -147,7 +147,7 @@ function drawGauges(c) {
     labels: ["Light", "Moderate", "Heavy"], label: `Rain rate ${num(c.rain_rate, 2)} inches per hour on a scale from 0 to 2` });
   const wet = Math.max(0.5, Math.ceil((r.rain_day_max || 0) * 10) / 10, Math.ceil((c.rain_daily || 0) * 10) / 10);
   drawGauge("g-rainday", { min: 0, max: wet, stops: [[0, "#bfe3f7"], [wet, "#2f6fe4"]], value: c.rain_daily, fill: true,
-    labels: ["0", `today ${num(c.rain_daily, 2)} in`, `${num(wet, 1)} in`], label: `Rain today ${num(c.rain_daily, 2)} inches on a scale from 0 to ${num(wet, 1)}, the wettest day in 30 days` });
+    labels: ["0", "today", `${num(wet, 1)} in`], label: `Rain today ${num(c.rain_daily, 2)} inches on a scale from 0 to ${num(wet, 1)}, the wettest day in 30 days` });
   drawGauge("g-baro", { min: 28.5, max: 31, stops: [[28.5, "#7b4fc4"], [29.75, "#9aa3ad"], [31, "#f2c94c"]], value: c.pressure,
     trend: TREND_ARROW[c.pressure_trend], labels: ["Stormy", "Change", "Fair"], label: `Pressure ${num(c.pressure, 2)} inches, ${c.pressure_trend || "no trend"}` });
   drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, labels: ["0", "", "11+"], label: `UV index ${num(c.uv, 0)}` });
@@ -175,12 +175,11 @@ function renderCurrent(c) {
   $("t-trend").textContent = TREND[c.pressure_trend] || "--";
   const ch = c.pressure_change_3h;
   $("t-trendv").textContent = ch === null ? "--" : `${ch > 0 ? "+" : ""}${ch.toFixed(2)} inHg`;
-  $("t-rainday").textContent = `${num(c.rain_daily, 2)} in`;
-  $("t-rainrate").textContent = num(c.rain_rate, 2);
+  $("t-rainday").textContent = num(c.rain_daily, 2);
+  $("t-rainrate").textContent = `${num(c.rain_rate, 2)} in/h`;
   $("t-rainweek").textContent = `${num(c.rain_weekly, 2)} in`;
   $("t-rainmonth").textContent = `${num(c.rain_monthly, 2)} in`;
   $("t-rainyear").textContent = `${num(c.rain_yearly, 2)} in`;
-  $("t-raintotal").textContent = `${num(c.rain_total, 2)} in`;
   $("t-uv").textContent = num(c.uv, 0);
   $("t-solar").textContent = `${num(c.solar, 0)} W/m²`;
   $("updated").textContent = `Updated ${fmtFull(c.ts)}`;
