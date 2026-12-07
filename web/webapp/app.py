@@ -34,6 +34,16 @@ from . import queries
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 NO_CACHE = {"Cache-Control": "no-store"}
+
+
+class RevalidatedFiles(StaticFiles):
+    """Static files the browser must re-check on every load (cheap 304 when unchanged), so a deploy
+    can never leave a new index.html running an old app.js or style.css."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 RECORDS_TTL = 60.0
 
 
@@ -161,5 +171,5 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def index(request: Request):
         return FileResponse(STATIC / "index.html", headers=NO_CACHE)
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", RevalidatedFiles(directory=STATIC), name="static")
     return app
