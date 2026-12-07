@@ -223,6 +223,8 @@ def test_overall_health_lists_each_station(cfg, wu):
         upload(client)
         upload(client, "ID=TEST&tempf=1&dateutc=now")
         assert wait_for(lambda: len(wu.requests) == 1)
+        # The forward is recorded after the reply is read, so wait for that, not just the request.
+        assert wait_for(lambda: client.get("/health").json()["stations"].get("KTEST1", {}).get("proxy", {}).get("last_result") == "ok")
         r = client.get("/health")
     body = r.json()
     assert r.status_code == 200 and body["status"] == "ok" and body["db"]["ok"]
