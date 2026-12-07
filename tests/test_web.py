@@ -50,6 +50,12 @@ def test_placeholder_replaced_and_health(client):
     assert client.get("/static/app.js").status_code == 200 and client.get("/static/style.css").status_code == 200
 
 
+def test_static_files_are_revalidated_every_load(client):
+    for path in ("/static/app.js", "/static/style.css"):
+        assert client.get(path).headers["cache-control"] == "no-cache"
+    assert client.get("/").headers["cache-control"] == "no-store"
+
+
 def test_current_has_console_style_figures_and_no_indoor_values(client):
     c = client.get("/api/current").json()
     assert c["station"] == "TEST" and c["stale"] is False
