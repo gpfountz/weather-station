@@ -49,7 +49,7 @@ h2.section { margin-top: 28px; }
 .facts div { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 4px; }
 .facts.grid3 { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
 dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 500; }
-.wind { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.wind { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; }
 .wind > div { flex: 1 1 140px; min-width: 0; }
 #compass { width: 140px; height: 140px; flex: none; }
 #compass .ring { fill: none; stroke: var(--line); stroke-width: 2; }
@@ -106,5 +106,4 @@ dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-nume
   filter: drop-shadow(0 0 1px var(--panel)); }
 .gauge .g-labels { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: .78rem; color: var(--muted); }
 .gauge .g-labels span:nth-child(2) { flex: 1; text-align: center; min-width: 0; }
-.tile-wind .gauge { margin-top: 14px; }
-.tile-wind .gauge + .gauge { margin-top: 10px; }
+.tile-wind .gauge { margin-top: 12px; }

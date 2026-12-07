@@ -138,7 +138,7 @@ function drawGauges(c) {
   drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind,
     labels: ["0", "wind speed", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour on a scale from 0 to ${top}` });
   drawGauge("g-gust", { min: 0, max: top, stops: WIND_STOPS, value: c.gust,
-    labels: ["0", "gust, scale is the 30 day top gust", `${top} mph`], label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}` });
+    labels: ["0", "gust", `${top} mph`], label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}` });
   drawGauge("g-baro", { min: 28.5, max: 31, stops: [[28.5, "#7b4fc4"], [29.75, "#9aa3ad"], [31, "#f2c94c"]], value: c.pressure,
     trend: TREND_ARROW[c.pressure_trend], labels: ["Stormy", "Change", "Fair"], label: `Pressure ${num(c.pressure, 2)} inches, ${c.pressure_trend || "no trend"}` });
   drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, labels: ["0", "", "11+"], label: `UV index ${num(c.uv, 0)}` });
