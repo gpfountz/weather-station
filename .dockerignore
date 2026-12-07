@@ -24,3 +24,5 @@ __pycache__
 venv
 .venv
 requirements-dev.txt
+**/@eaDir
+**/.DS_Store
