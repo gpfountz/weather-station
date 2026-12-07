@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-# Copyright (C) 2026 gpfountz
+# Copyright (C) 2026 Greg Pfountz
 #
 # This program is free software: you can redistribute it and/or modify it under
 # the terms of the GNU General Public License as published by the Free Software
@@ -20,7 +20,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-HOLDER = "gpfountz"
+HOLDER = "Greg Pfountz"
 YEAR = "2026"
 
 HEADER = f"""# SPDX-License-Identifier: GPL-3.0-only
