@@ -19,6 +19,6 @@ from webapp.app import create_app
 
 def test_web_placeholder_and_health():
     client = TestClient(create_app())
-    assert client.get("/healthz").text == "ok\n"
+    assert client.get("/health-web").text == "ok\n"
     page = client.get("/")
     assert page.status_code == 200 and "viewport" in page.text

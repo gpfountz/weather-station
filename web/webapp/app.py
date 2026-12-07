@@ -28,8 +28,8 @@ PLACEHOLDER = """<!doctype html>
 def create_app() -> FastAPI:
     app = FastAPI(title="Weather station web", docs_url=None, redoc_url=None, openapi_url=None)
 
-    @app.get("/healthz")
-    def healthz() -> PlainTextResponse:
+    @app.get("/health-web")
+    def health_web() -> PlainTextResponse:
         return PlainTextResponse("ok\n")
 
     @app.get("/", response_class=HTMLResponse)

@@ -34,7 +34,8 @@ Each answers `200 ok`, or `503` with a one-line reason. Monit on OPNsense alerts
 | `/health/proxy/<station>` | a forward to Weather Underground used up its 5-minute retry window |
 | `/health/db` | a database write used up its retry window |
 | `/health` | any of the above, as JSON; stations listed in `local_only_stations` never fail it |
-| `/healthz` | the process is not running |
+| `/healthz` | the receiver process is not running |
+| `/health-web` (web page, port 8091) | the web page process is not running |
 
 ## Development
 

@@ -69,7 +69,7 @@ services:
       # the database with mode=ro, so it still cannot change any data.
       - ./data:/data
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8091/healthz', timeout=4)"]
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8091/health-web', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3

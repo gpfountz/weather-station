@@ -53,7 +53,7 @@ jobs:
         run: |
           curl -fsS "http://127.0.0.1:8090/weatherstation/updateweatherstation.php?ID=TEST&PASSWORD=x&tempf=50&dateutc=now" | grep -qx success
           curl -fsS http://127.0.0.1:8090/health
-          curl -fsS http://127.0.0.1:8091/healthz
+          curl -fsS http://127.0.0.1:8091/health-web
       - name: Container logs
         if: always()
         run: docker compose --env-file config/.env logs --no-color
