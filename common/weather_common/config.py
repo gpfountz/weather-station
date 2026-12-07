@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Greg Pfountz
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Configuration loading.
+
+The config file is TOML, mounted read-only into the containers. Every setting has a
+default, so a missing or empty file is valid. Secrets do not belong here; they go in
+the .env file, which compose passes to the containers as environment variables.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Config:
+    # Where the database, logs, backups and fallback files live.
+    data_dir: Path = Path("/data")
+
+    # Receiver listener.
+    host: str = "0.0.0.0"
+    port: int = 8090
+
+    # Weather Underground upstream. The console's request is forwarded here unchanged.
+    wu_host: str = "weatherstation.wunderground.com"
+    wu_port: int = 80
+    wu_scheme: str = "http"
+
+    # Retry behaviour. An item is retried every retry_interval_s, each attempt timing
+    # out after attempt_timeout_s, until retry_window_s has passed since it arrived.
+    attempt_timeout_s: float = 10.0
+    retry_interval_s: float = 5.0
+    retry_window_s: float = 300.0
+
+    # /health/console fails when a station has been silent this long.
+    console_silence_s: float = 300.0
+
+    # How long shutdown waits for the database queue to drain.
+    drain_timeout_s: float = 25.0
+
+    # Stations that are stored but never forwarded to Weather Underground, and that
+    # are left out of the overall /health result.
+    local_only_stations: tuple[str, ...] = ("TEST",)
+
+    # Raw request text is cleared after this many years; parsed readings are kept.
+    raw_retention_years: float = 3.0
+
+    # Nightly SQLite snapshots: local hour to start after, and how many to keep.
+    timezone: str = "America/New_York"
+    snapshot_after_hour: int = 2
+    snapshots_to_keep: int = 7
+
+    # Web page.
+    web_host: str = "0.0.0.0"
+    web_port: int = 8091
+    hide_test_station: bool = False
+
+    extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "weather.sqlite3"
+
+    @property
+    def log_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def fallback_path(self) -> Path:
+        return self.data_dir / "fallback" / "db_failed.jsonl"
+
+    def is_local_only(self, station_id: str) -> bool:
+        return station_id in self.local_only_stations
+
+
+_SECTIONS = ("receiver", "retry", "health", "retention", "web", "paths")
+
+
+def _flatten(raw: dict[str, Any]) -> dict[str, Any]:
+    """Accept both flat keys and the [section] layout used by config.example."""
+    flat: dict[str, Any] = {}
+    for key, value in raw.items():
+        if key in _SECTIONS and isinstance(value, dict):
+            flat.update(value)
+        else:
+            flat[key] = value
+    return flat
+
+
+def load_config(path: str | os.PathLike[str] | None = None) -> Config:
+    """Load settings from TOML, then apply WS_DATA_DIR from the environment."""
+    path = path or os.environ.get("WS_CONFIG") or "/config/config.toml"
+    raw: dict[str, Any] = {}
+    p = Path(path)
+    if p.is_file():
+        with p.open("rb") as handle:
+            raw = tomllib.load(handle)
+
+    flat = _flatten(raw)
+    known = {f.name for f in fields(Config)} - {"extra"}
+    unknown = sorted(set(flat) - known)
+    if unknown:
+        raise ValueError(f"unknown setting(s) in {p}: {', '.join(unknown)}")
+
+    values: dict[str, Any] = dict(flat)
+    if "data_dir" in values:
+        values["data_dir"] = Path(values["data_dir"])
+    if "local_only_stations" in values:
+        values["local_only_stations"] = tuple(values["local_only_stations"])
+
+    env_dir = os.environ.get("WS_DATA_DIR")
+    if env_dir:
+        values["data_dir"] = Path(env_dir)
+
+    cfg = Config(**values)
+    if cfg.wu_scheme not in ("http", "https"):
+        raise ValueError("wu_scheme must be 'http' or 'https'")
+    return cfg

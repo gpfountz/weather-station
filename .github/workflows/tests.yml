@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Greg Pfountz
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  # Builds both images and runs them, which the unit tests cannot do. Nothing is pushed.
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare config and data folders
+        run: |
+          mkdir -p config data
+          printf 'BIND_ADDR=127.0.0.1\n' > config/.env
+          cp config.example/config.toml config/config.toml
+      - run: docker compose --env-file config/.env config -q
+      - run: docker compose --env-file config/.env build
+      - name: Start both containers and wait for them to be healthy
+        run: docker compose --env-file config/.env up -d --wait --wait-timeout 90
+      - name: Send a test upload through the receiver
+        run: |
+          curl -fsS "http://127.0.0.1:8090/weatherstation/updateweatherstation.php?ID=TEST&PASSWORD=x&tempf=50&dateutc=now" | grep -qx success
+          curl -fsS http://127.0.0.1:8090/health
+          curl -fsS http://127.0.0.1:8091/health-web
+      - name: Container logs
+        if: always()
+        run: docker compose --env-file config/.env logs --no-color
+      - run: docker compose --env-file config/.env down
+        if: always()

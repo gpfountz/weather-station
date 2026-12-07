@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Greg Pfountz
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+
+# Both images are built from the repository root, so they share common/.
+# Run through scripts/deploy_proxy.sh, deploy_web.sh or deploy_all.sh on the DiskStation.
+# BIND_ADDR (the DiskStation's IoT-network address) comes from config/.env.
+name: weather-station
+
+services:
+  proxy:
+    build:
+      context: .
+      dockerfile: proxy/Dockerfile
+    image: weather-station-proxy:latest
+    container_name: weather-station-proxy
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:?set BIND_ADDR in config/.env}:8090:8090"
+    env_file:
+      - ./config/.env
+    environment:
+      WS_CONFIG: /config/config.toml
+      WS_DATA_DIR: /data
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+    # Long enough for the database queue to drain when the container stops.
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/health/db', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    image: weather-station-web:latest
+    container_name: weather-station-web
+    restart: unless-stopped
+    ports:
+      - "${BIND_ADDR:?set BIND_ADDR in config/.env}:8091:8091"
+    env_file:
+      - ./config/.env
+    environment:
+      WS_CONFIG: /config/config.toml
+      WS_DATA_DIR: /data
+    volumes:
+      - ./config:/config:ro
+      # Mounted read-write because SQLite needs its -shm file; the web page opens
+      # the database with mode=ro, so it still cannot change any data.
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8091/health-web', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

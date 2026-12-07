@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Greg Pfountz
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+
+# Copy this folder's files to config/ on the DiskStation and edit them there.
+# Every setting is optional; the values shown are the defaults.
+
+[receiver]
+# The container listens on these ports; docker-compose.yml publishes them on BIND_ADDR.
+host = "0.0.0.0"
+port = 8090
+wu_host = "weatherstation.wunderground.com"
+wu_port = 80
+wu_scheme = "http"
+# Stations that are stored but never forwarded to Weather Underground, and that are
+# left out of the overall /health result.
+local_only_stations = ["TEST"]
+
+[retry]
+# An item is retried every retry_interval_s, each attempt giving up after
+# attempt_timeout_s, until retry_window_s has passed since it arrived.
+attempt_timeout_s = 10
+retry_interval_s = 5
+retry_window_s = 300
+drain_timeout_s = 25
+
+[health]
+# /health/console/<station> fails after this many seconds without an upload.
+console_silence_s = 300
+
+[retention]
+# Raw request text is cleared after this many years; parsed readings are kept.
+raw_retention_years = 3
+# Nightly snapshot: runs after this local hour, keeps this many files.
+timezone = "America/New_York"
+snapshot_after_hour = 2
+snapshots_to_keep = 7
+
+[web]
+web_host = "0.0.0.0"
+web_port = 8091
+hide_test_station = false

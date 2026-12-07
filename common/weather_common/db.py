@@ -1,0 +1,313 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Greg Pfountz
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""SQLite storage: schema, ingest, hourly summaries, snapshots and retention."""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import sqlite3
+import time
+from pathlib import Path
+
+from .parse import WEATHER_FIELDS, Upload, parse_upload
+
+log = logging.getLogger(__name__)
+
+SCHEMA_VERSION = 1
+
+# Hourly summary measures: name -> readings column.
+HOURLY_METRICS: dict[str, str] = {
+    "temp": "tempf",
+    "humidity": "humidity",
+    "baro": "baromin",
+    "dewpt": "dewptf",
+    "uv": "uv",
+    "solar": "solarradiation",
+}
+
+_READING_COLUMNS = ", ".join(f"{name} REAL" for name in WEATHER_FIELDS)
+
+_HOURLY_COLUMNS: list[str] = ["n"]
+for _m in HOURLY_METRICS:
+    _HOURLY_COLUMNS += [f"{_m}_min", f"{_m}_max", f"{_m}_sum", f"{_m}_n"]
+_HOURLY_COLUMNS += ["wind_sum", "wind_n", "gust_max", "dir_sin", "dir_cos", "dir_n", "rain_in"]
+
+_HOURLY_DDL = ",\n  ".join(
+    f"{c} {'INTEGER' if c == 'n' or c.endswith('_n') else 'REAL'}"
+    + (" NOT NULL DEFAULT 0" if c == "n" or c.endswith(("_n", "_sum", "_cos", "_sin", "rain_in")) else "")
+    for c in _HOURLY_COLUMNS
+)
+
+SCHEMA = f"""
+CREATE TABLE IF NOT EXISTS stations (
+  id           TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  first_seen   INTEGER NOT NULL,
+  last_seen    INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS readings (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  station_id    TEXT NOT NULL REFERENCES stations(id),
+  ts            INTEGER NOT NULL,
+  received_at   INTEGER NOT NULL,
+  source        TEXT NOT NULL DEFAULT 'live',
+  raw_query     TEXT,
+  rain_delta_in REAL,
+  {_READING_COLUMNS}
+);
+CREATE INDEX IF NOT EXISTS readings_station_ts ON readings(station_id, ts);
+
+-- One row per station and UTC hour. Local hours in America/New_York line up with
+-- UTC hours, so daily and monthly figures are built by grouping these rows.
+CREATE TABLE IF NOT EXISTS hourly (
+  station_id TEXT NOT NULL REFERENCES stations(id),
+  hour_start INTEGER NOT NULL,
+  {_HOURLY_DDL},
+  PRIMARY KEY (station_id, hour_start)
+) WITHOUT ROWID;
+
+-- Forwards still owed to Weather Underground. A row lives until it is delivered or
+-- dropped, so a container restart does not lose it. It holds the real password
+-- until then, which Weather Underground needs.
+CREATE TABLE IF NOT EXISTS wu_queue (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  station_id  TEXT NOT NULL,
+  received_at REAL NOT NULL,
+  path        TEXT NOT NULL,
+  raw_query   TEXT NOT NULL
+);
+"""
+
+
+def connect(path: Path | str, read_only: bool = False, shared: bool = False) -> sqlite3.Connection:
+    """Open the database. Each thread should use its own connection, unless `shared`
+    is set and the caller serialises access with a lock."""
+    if read_only:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0, check_same_thread=not shared)
+    else:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path, timeout=5.0, check_same_thread=not shared)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init_db(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version == 0:
+        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    elif version > SCHEMA_VERSION:
+        raise RuntimeError(f"database schema {version} is newer than this code ({SCHEMA_VERSION})")
+    conn.commit()
+
+
+def rain_delta(previous_daily: float | None, daily: float | None) -> float | None:
+    """Rain that fell between two readings, from the console's daily rain counter.
+
+    The counter resets at the console's local midnight, so a lower value means a
+    reset and the new value is what fell since then.
+    """
+    if daily is None:
+        return None
+    if previous_daily is None:
+        return 0.0
+    delta = daily - previous_daily if daily >= previous_daily else daily
+    return round(delta, 4)
+
+
+def _hourly_upsert_sql() -> str:
+    cols = ["station_id", "hour_start", *_HOURLY_COLUMNS]
+    sets = []
+    for c in _HOURLY_COLUMNS:
+        if c.endswith("_min"):
+            sets.append(
+                f"{c} = CASE WHEN excluded.{c} IS NULL THEN hourly.{c} "
+                f"WHEN hourly.{c} IS NULL THEN excluded.{c} "
+                f"ELSE MIN(hourly.{c}, excluded.{c}) END"
+            )
+        elif c.endswith("_max"):
+            sets.append(
+                f"{c} = CASE WHEN excluded.{c} IS NULL THEN hourly.{c} "
+                f"WHEN hourly.{c} IS NULL THEN excluded.{c} "
+                f"ELSE MAX(hourly.{c}, excluded.{c}) END"
+            )
+        else:
+            sets.append(f"{c} = hourly.{c} + excluded.{c}")
+    return (
+        f"INSERT INTO hourly ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))}) "
+        f"ON CONFLICT(station_id, hour_start) DO UPDATE SET {', '.join(sets)}"
+    )
+
+
+_HOURLY_UPSERT = _hourly_upsert_sql()
+
+
+def _hourly_row(station_id: str, ts: int, v: dict[str, float | None], rain: float | None) -> list:
+    row: list = [station_id, ts - ts % 3600, 1]
+    for column in HOURLY_METRICS.values():
+        x = v.get(column)
+        row += [x, x, x if x is not None else 0.0, 0 if x is None else 1]
+    speed, gust, direction = v.get("windspeedmph"), v.get("windgustmph"), v.get("winddir")
+    row += [speed if speed is not None else 0.0, 0 if speed is None else 1, gust]
+    if direction is None:
+        row += [0.0, 0.0, 0]
+    else:
+        radians = math.radians(direction)
+        row += [math.sin(radians), math.cos(radians), 1]
+    row.append(rain if rain is not None else 0.0)
+    return row
+
+
+def ingest_reading(
+    conn: sqlite3.Connection, upload: Upload, received_at: float, source: str = "live"
+) -> bool:
+    """Store one reading and update its hourly summary. Returns True for a new station."""
+    v = upload.values
+    with conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO stations (id, display_name, first_seen, last_seen) VALUES (?, ?, ?, ?)",
+            (upload.station_id, upload.station_id, upload.ts, upload.ts),
+        )
+        new_station = cur.rowcount == 1
+        conn.execute(
+            "UPDATE stations SET last_seen = MAX(last_seen, ?) WHERE id = ?",
+            (upload.ts, upload.station_id),
+        )
+        prev = conn.execute(
+            "SELECT dailyrainin FROM readings WHERE station_id = ? AND ts <= ? "
+            "AND dailyrainin IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 1",
+            (upload.station_id, upload.ts),
+        ).fetchone()
+        delta = rain_delta(prev["dailyrainin"] if prev else None, v.get("dailyrainin"))
+        conn.execute(
+            f"INSERT INTO readings (station_id, ts, received_at, source, raw_query, rain_delta_in, "
+            f"{', '.join(WEATHER_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, {', '.join('?' * len(WEATHER_FIELDS))})",
+            (
+                upload.station_id,
+                upload.ts,
+                int(received_at),
+                source,
+                upload.raw_masked,
+                delta,
+                *[v.get(name) for name in WEATHER_FIELDS],
+            ),
+        )
+        conn.execute(_HOURLY_UPSERT, _hourly_row(upload.station_id, upload.ts, v, delta))
+    return new_station
+
+
+def rebuild_hourly(conn: sqlite3.Connection, station_id: str | None = None) -> int:
+    """Recompute the hourly summaries from the stored readings. Returns readings processed."""
+    where, args = ("WHERE station_id = ?", (station_id,)) if station_id else ("", ())
+    count = 0
+    with conn:
+        conn.execute(f"DELETE FROM hourly {where}", args)
+        for row in conn.execute(
+            f"SELECT station_id, ts, rain_delta_in, {', '.join(WEATHER_FIELDS)} "
+            f"FROM readings {where} ORDER BY station_id, ts, id",
+            args,
+        ).fetchall():
+            values = {name: row[name] for name in WEATHER_FIELDS}
+            conn.execute(_HOURLY_UPSERT, _hourly_row(row["station_id"], row["ts"], values, row["rain_delta_in"]))
+            count += 1
+    return count
+
+
+# ---- Weather Underground queue -------------------------------------------------
+
+
+def enqueue_wu(conn: sqlite3.Connection, station_id: str, received_at: float, path: str, raw_query: str) -> int:
+    with conn:
+        cur = conn.execute(
+            "INSERT INTO wu_queue (station_id, received_at, path, raw_query) VALUES (?, ?, ?, ?)",
+            (station_id, received_at, path, raw_query),
+        )
+    return int(cur.lastrowid)
+
+
+def delete_wu(conn: sqlite3.Connection, row_id: int) -> None:
+    with conn:
+        conn.execute("DELETE FROM wu_queue WHERE id = ?", (row_id,))
+
+
+def pending_wu(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT * FROM wu_queue ORDER BY id").fetchall()
+
+
+def last_seen_map(conn: sqlite3.Connection) -> dict[str, int]:
+    return {r["id"]: r["last_seen"] for r in conn.execute("SELECT id, last_seen FROM stations")}
+
+
+# ---- Fallback file for writes that could not be stored ---------------------------
+
+
+def write_fallback(path: Path, upload: Upload, received_at: float) -> None:
+    """Append a reading that could not be stored, so it can be replayed later."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps({"received_at": received_at, "raw_query": upload.raw_masked})
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+
+
+def replay_fallback(conn: sqlite3.Connection, path: Path) -> int:
+    """Store every reading in the fallback file, then rename the file. Returns the count."""
+    if not path.is_file():
+        return 0
+    count = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        upload = parse_upload(item["raw_query"], item["received_at"])
+        ingest_reading(conn, upload, item["received_at"], source="replay")
+        count += 1
+    path.rename(path.with_name(f"{path.name}.replayed-{int(time.time())}"))
+    return count
+
+
+# ---- Maintenance -----------------------------------------------------------------
+
+
+def clear_old_raw(conn: sqlite3.Connection, now: float, years: float) -> int:
+    """Clear the raw request text from readings older than `years`. Parsed values stay."""
+    cutoff = int(now - years * 365.25 * 86400)
+    with conn:
+        cur = conn.execute(
+            "UPDATE readings SET raw_query = NULL WHERE raw_query IS NOT NULL AND ts < ?", (cutoff,)
+        )
+    return cur.rowcount
+
+
+def snapshot(conn: sqlite3.Connection, backup_dir: Path, stamp: str, keep: int) -> Path:
+    """Write a consistent copy of the database using SQLite's backup API, then prune."""
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    final = backup_dir / f"weather-{stamp}.sqlite3"
+    partial = final.with_suffix(".sqlite3.partial")
+    target = sqlite3.connect(partial)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    partial.replace(final)
+    for old in sorted(backup_dir.glob("weather-*.sqlite3"))[:-keep]:
+        old.unlink()
+    return final

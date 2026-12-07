@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Greg Pfountz
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""In-memory health state, updated by the workers and read by the health endpoints."""
+
+from __future__ import annotations
+
+import threading
+import time
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Failure:
+    reason: str
+    since: float
+
+
+@dataclass
+class ProxyState:
+    failure: Failure | None = None
+    last_result: str | None = None
+    last_result_at: float | None = None
+
+
+@dataclass
+class DbState:
+    failure: Failure | None = None
+    last_ok_at: float | None = None
+
+
+@dataclass
+class HealthState:
+    last_upload: dict[str, float] = field(default_factory=dict)
+    proxy: dict[str, ProxyState] = field(default_factory=dict)
+    db: DbState = field(default_factory=DbState)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def note_upload(self, station_id: str, when: float) -> None:
+        with self.lock:
+            self.last_upload[station_id] = max(when, self.last_upload.get(station_id, 0.0))
+
+    def seed_last_upload(self, seen: dict[str, int]) -> None:
+        with self.lock:
+            for station_id, ts in seen.items():
+                self.last_upload.setdefault(station_id, float(ts))
+
+    def db_ok(self) -> None:
+        with self.lock:
+            self.db.failure = None
+            self.db.last_ok_at = time.time()
+
+    def db_fail(self, reason: str) -> None:
+        with self.lock:
+            if self.db.failure is None:
+                self.db.failure = Failure(reason, time.time())
+            else:
+                self.db.failure.reason = reason
+
+    def proxy_result(self, station_id: str, ok: bool, detail: str, exhausted: bool = False) -> None:
+        """Record an attempt. A station counts as failing only once an item has
+        used up its whole retry window, and recovers on the next success."""
+        with self.lock:
+            state = self.proxy.setdefault(station_id, ProxyState())
+            state.last_result = detail if not ok else "ok"
+            state.last_result_at = time.time()
+            if ok:
+                state.failure = None
+            elif exhausted:
+                if state.failure is None:
+                    state.failure = Failure(detail, time.time())
+                else:
+                    state.failure.reason = detail
