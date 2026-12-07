@@ -99,6 +99,9 @@ dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-nume
 .gauge .g-trend { position: absolute; top: -4px; margin-left: 11px; font-size: .95rem; line-height: 1; color: var(--ink); }
 .gauge .g-trend.flip { margin-left: 0; transform: translateX(calc(-100% - 11px)); }
 .gauge .g-bar { position: relative; height: 14px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--g-line); }
+.gauge .g-track { background: rgba(127,127,127,.22); overflow: hidden; }
+.gauge .g-fill { display: block; height: 100%; border-radius: 7px; }
+.tile-rain .gauge { margin-top: 12px; }
 .gauge .g-band { position: absolute; top: -2px; bottom: -2px; border: 2px solid var(--g-band); border-radius: 8px; box-sizing: border-box; }
 .gauge .g-band.dashed { border-style: dashed; }
 .gauge .g-gust { position: absolute; bottom: 1px; width: 0; height: 0; transform: translateX(-50%);
