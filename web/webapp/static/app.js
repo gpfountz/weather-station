@@ -142,8 +142,10 @@ function drawGauges(c) {
   drawGauge("g-baro", { min: 28.5, max: 31, stops: [[28.5, "#7b4fc4"], [29.75, "#9aa3ad"], [31, "#f2c94c"]], value: c.pressure,
     trend: TREND_ARROW[c.pressure_trend], labels: ["Stormy", "Change", "Fair"], label: `Pressure ${num(c.pressure, 2)} inches, ${c.pressure_trend || "no trend"}` });
   drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, labels: ["0", "", "11+"], label: `UV index ${num(c.uv, 0)}` });
-  drawGauge("g-solar", { min: 0, max: 1200, stops: [[0, "#4a5a7a"], [300, "#8fb4e8"], [600, "#f2c94c"], [1200, "#f08a3c"]], value: c.solar,
-    labels: ["0", "W/m\u00b2", "1200"], label: `Solar radiation ${num(c.solar, 0)} watts per square metre` });
+  // Solar radiation: 0 to the 30 day peak (at least 300), so winter readings are not squashed against zero.
+  const sun = Math.max(300, Math.ceil((r.solar_max || 0) / 50) * 50, Math.ceil((c.solar || 0) / 50) * 50);
+  drawGauge("g-solar", { min: 0, max: sun, stops: [[0, "#4a5a7a"], [0.25 * sun, "#8fb4e8"], [0.5 * sun, "#f2c94c"], [sun, "#f08a3c"]], value: c.solar,
+    labels: ["0", "30 day peak", `${sun}`], label: `Solar radiation ${num(c.solar, 0)} watts per square metre on a scale from 0 to ${sun}` });
 }
 
 const TREND = { rising: "Rising", falling: "Falling", steady: "Steady" };
