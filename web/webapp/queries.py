@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 from weather_common.derived import compass_point, feels_like_f, local_day_start, pressure_trend
 
 STALE_AFTER_SECONDS = 300
-RANGES = {"24h": 1, "3d": 3, "5d": 5, "7d": 7, "14d": 14, "30d": 30, "1y": 365}
+RANGES = {"24h": 1, "3d": 3, "5d": 5, "7d": 7, "14d": 14, "30d": 30, "3m": 91, "6m": 182, "1y": 365, "2y": 730}
 SERIES = ("temp", "temp_lo", "temp_hi", "dewpt", "humidity", "baro", "wind", "gust", "dir", "rain", "solar", "uv")
 STEP_SECONDS = {"minute": 60, "5min": 300, "hour": 3600, "day": 86400}
 
@@ -69,7 +69,7 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
     ts = row["ts"]
     day_start = local_day_start(ts, zone)
     day = conn.execute(
-        "SELECT MAX(windgustmph) AS gust, MAX(tempf) AS hi, MIN(tempf) AS lo FROM readings "
+        "SELECT MAX(windgustmph) AS gust, MAX(windspeedmph) AS wind, MAX(tempf) AS hi, MIN(tempf) AS lo FROM readings "
         "WHERE station_id = ? AND ts >= ? AND ts <= ?",
         (station, day_start, ts),
     ).fetchone()
@@ -97,6 +97,7 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "wind": wind,
         "gust": row["windgustmph"],
         "gust_today": day["gust"],
+        "wind_max_today": day["wind"],
         "wind_dir": row["winddir"],
         "wind_compass": compass_point(row["winddir"]),
         "pressure": row["baromin"],

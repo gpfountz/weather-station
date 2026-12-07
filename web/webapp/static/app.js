@@ -8,8 +8,8 @@ const store = {
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
 const state = { zone: "America/New_York", station: null, view: "now", range: "24h", from: "", to: "", history: null, stale: 300 };
-const RANGES = ["24h", "3d", "5d", "7d", "14d", "30d", "1y", "all", "custom"];
-const RANGE_LABEL = { "24h": "24 h", "3d": "3 d", "5d": "5 d", "7d": "7 d", "14d": "14 d", "30d": "30 d", "1y": "1 y", all: "All", custom: "Custom" };
+const RANGES = ["24h", "3d", "5d", "7d", "14d", "30d", "3m", "6m", "1y", "2y", "all", "custom"];
+const RANGE_LABEL = { "24h": "24 h", "3d": "3 d", "5d": "5 d", "7d": "7 d", "14d": "14 d", "30d": "1 month", "3m": "3 months", "6m": "6 months", "1y": "1 year", "2y": "2 years", all: "All", custom: "Custom" };
 const RES_NAME = { minute: "one reading per minute", "5min": "5 minute averages", hour: "hourly summaries", day: "daily summaries" };
 
 // ---------------------------------------------------------------- formatting
@@ -159,6 +159,7 @@ function renderCurrent(c) {
   $("t-wind").textContent = num(c.wind);
   $("t-dir").textContent = c.wind_dir === null ? "--" : `From the ${c.wind_compass} (${num(c.wind_dir, 0)}°)`;
   $("t-gust").textContent = `${num(c.gust)} mph`;
+  $("t-windmax").textContent = `${num(c.wind_max_today)} mph`;
   $("t-gustmax").textContent = `${num(c.gust_today)} mph`;
   drawCompass(c.wind_dir);
   $("t-baro").textContent = num(c.pressure, 2);

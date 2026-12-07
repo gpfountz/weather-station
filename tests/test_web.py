@@ -55,7 +55,7 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
     assert c["station"] == "TEST" and c["stale"] is False
     for key in ("temp", "feels_like", "dew_point", "humidity", "wind", "gust", "gust_today", "wind_compass",
                 "pressure", "pressure_trend", "rain_rate", "rain_daily", "rain_weekly", "rain_monthly",
-                "rain_yearly", "rain_total", "uv", "solar"):
+                "rain_yearly", "rain_total", "uv", "solar", "wind_max_today"):
         assert key in c
     span = c["range_30d"]
     assert span["temp_lo"] <= c["temp"] <= span["temp_hi"] and span["gust_max"] >= c["gust_today"] - 0.5 and span["solar_max"] > 0
@@ -90,13 +90,13 @@ def test_unknown_station_is_404(client):
 
 @pytest.mark.parametrize(
     "rng,resolution",
-    [("24h", "minute"), ("3d", "minute"), ("5d", "5min"), ("7d", "5min"), ("14d", "hour"), ("30d", "hour")],
+    [("24h", "minute"), ("3d", "minute"), ("5d", "5min"), ("7d", "5min"), ("14d", "hour"), ("30d", "hour"), ("3m", "day"), ("6m", "day"), ("1y", "day"), ("2y", "day")],
 )
 def test_history_resolution_by_range(client, rng, resolution):
     h = client.get(f"/api/history?range={rng}").json()
     assert h["resolution"] == resolution and h["t"] and h["t"] == sorted(h["t"])
     assert all(len(v) == len(h["t"]) for v in h["series"].values())
-    assert h["step"] == {"minute": 60, "5min": 300, "hour": 3600}[resolution]
+    assert h["step"] == {"minute": 60, "5min": 300, "hour": 3600, "day": 86400}[resolution]
 
 
 def test_history_long_ranges_use_daily_summaries(client):
