@@ -10,3 +10,8 @@ venv/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Files that Synology DSM and macOS create on their own
+@eaDir/
+#recycle/
+.DS_Store
