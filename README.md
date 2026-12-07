@@ -24,6 +24,28 @@ data/                  database, backups, logs, not committed
 tests/
 ```
 
+## Web page
+
+`http://<nas>:8091/` (behind Caddy as `weatherstationweb.home.pfountz.com`). Three views:
+
+- **Now**: temperature, feels like, dew point, humidity, wind compass with gust, pressure and 3 hour trend, rain (rate, day, week, month, year, total), UV and solar. Refreshes every 10 seconds. Indoor and second-sensor readings are stored but never shown.
+- **History**: charts for 24 h, 3 d, 5 d, 7 d, 14 d, 30 d, 1 y, all, or a custom date range, with a CSV download of the same range. Up to 3 days shows one point per minute, up to 7 days 5 minute averages, up to 45 days hourly summaries, beyond that daily summaries.
+- **Records**: hottest, coldest, wettest day, strongest gust, pressure and UV extremes for this month, this year and all time, and a daily table by month.
+
+The page follows the device's light or dark setting, shows imperial units and America/New_York times, and remembers the chosen station in the browser. `hide_test_station = true` in `config.toml` hides the TEST station.
+
+## TEST station
+
+`python -m weather_common.testdata` creates synthetic data for the station `TEST`, which is never forwarded to Weather Underground and never fails a health check:
+
+```
+sudo docker exec weather-station-proxy python -m weather_common.testdata generate --replace   # about 2 years
+sudo docker exec -d weather-station-proxy python -m weather_common.testdata live               # one reading a minute
+sudo docker exec weather-station-proxy python -m weather_common.testdata delete                # remove all TEST data
+```
+
+Add `--db /path/to/copy.sqlite3` (before the command) to work on a separate database. A few dates hold edge cases: a six hour gap, a heat spike, a cold plunge, a 78 mph gust, 4.2 inches of rain in two hours, and a day with no UV or solar readings.
+
 ## Health checks
 
 Each answers `200 ok`, or `503` with a one-line reason. Monit on OPNsense alerts on each separately.
@@ -34,7 +56,7 @@ Each answers `200 ok`, or `503` with a one-line reason. Monit on OPNsense alerts
 | `/health/proxy/<station>` | a forward to Weather Underground used up its 5-minute retry window |
 | `/health/db` | a database write used up its retry window |
 | `/health` | any of the above, as JSON; stations listed in `local_only_stations` never fail it |
-| `/healthz` | the receiver process is not running |
+| `/health-proxy` (receiver, port 8090) | the receiver process is not running; Docker and the deploy scripts use it |
 | `/health-web` (web page, port 8091) | the web page process is not running |
 
 ## Development
@@ -43,6 +65,8 @@ Each answers `200 ok`, or `503` with a one-line reason. Monit on OPNsense alerts
 python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
+
+To look at the page at phone, iPad and desktop sizes (needs Node and Playwright): `python scripts/ui_serve.py &` then `node scripts/ui_check.js`. Screenshots go to `/tmp/ws-ui-shots`.
 
 ## Deploying
 

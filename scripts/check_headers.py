@@ -39,7 +39,9 @@ HEADER = f"""# SPDX-License-Identifier: GPL-3.0-only
 """
 
 ROOT = Path(__file__).resolve().parent.parent
-SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".toml"}
+SUFFIXES = {".py", ".sh", ".yml", ".yaml", ".toml", ".js", ".css", ".html"}
+# Web files carry a short notice in their own comment syntax; --fix does not add it.
+SHORT_NOTICE = {".js", ".css", ".html"}
 NAMES = {"Dockerfile", ".env.example", ".dockerignore"}
 SKIP_DIRS = {".git", "config", "data", "venv", ".venv", "__pycache__", ".pytest_cache"}
 
@@ -69,7 +71,7 @@ def add_header(path: Path) -> None:
 def main(argv: list[str]) -> int:
     missing = [p for p in source_files() if not has_header(p.read_text(encoding="utf-8"))]
     if "--fix" in argv:
-        for path in missing:
+        for path in (p for p in missing if p.suffix not in SHORT_NOTICE):
             add_header(path)
             print(f"added header: {path.relative_to(ROOT)}")
         return 0

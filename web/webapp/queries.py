@@ -1,0 +1,411 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Greg Pfountz
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU General Public License as published by the Free Software
+# Foundation, version 3.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT
+# ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+# FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# this program. If not, see <https://www.gnu.org/licenses/>.
+
+"""Read-only queries behind the web page. Every figure is imperial; times are UTC
+epoch seconds, and days are local days in the configured time zone."""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+import time
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
+from zoneinfo import ZoneInfo
+
+from weather_common.derived import compass_point, feels_like_f, local_day_start, pressure_trend
+
+STALE_AFTER_SECONDS = 300
+RANGES = {"24h": 1, "3d": 3, "5d": 5, "7d": 7, "14d": 14, "30d": 30, "1y": 365}
+SERIES = ("temp", "temp_lo", "temp_hi", "dewpt", "humidity", "baro", "wind", "gust", "dir", "rain", "solar", "uv")
+STEP_SECONDS = {"minute": 60, "5min": 300, "hour": 3600, "day": 86400}
+
+
+class BadRange(ValueError):
+    pass
+
+
+def _r(value: float | None, digits: int) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def _degrees(sin_sum: float, cos_sum: float, n: int) -> float | None:
+    if not n or (abs(sin_sum) < 1e-9 and abs(cos_sum) < 1e-9):
+        return None
+    return round(math.degrees(math.atan2(sin_sum, cos_sum)) % 360)
+
+
+# ---------------------------------------------------------------- stations / current
+
+
+def list_stations(conn: sqlite3.Connection, hide_test: bool) -> list[dict]:
+    rows = conn.execute("SELECT id, display_name, first_seen, last_seen FROM stations ORDER BY id").fetchall()
+    out = [
+        {"id": r["id"], "name": r["display_name"], "first_seen": r["first_seen"], "last_seen": r["last_seen"]}
+        for r in rows
+        if not (hide_test and r["id"] == "TEST")
+    ]
+    out.sort(key=lambda s: (s["id"] == "TEST", s["id"]))  # real stations first
+    return out
+
+
+def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None) -> dict | None:
+    now = time.time() if now is None else now
+    row = conn.execute("SELECT * FROM readings WHERE station_id = ? ORDER BY ts DESC LIMIT 1", (station,)).fetchone()
+    if row is None:
+        return None
+    ts = row["ts"]
+    day_start = local_day_start(ts, zone)
+    day = conn.execute(
+        "SELECT MAX(windgustmph) AS gust, MAX(tempf) AS hi, MIN(tempf) AS lo FROM readings "
+        "WHERE station_id = ? AND ts >= ? AND ts <= ?",
+        (station, day_start, ts),
+    ).fetchone()
+    earlier = conn.execute(
+        "SELECT baromin FROM readings WHERE station_id = ? AND ts BETWEEN ? AND ? AND baromin IS NOT NULL "
+        "ORDER BY ABS(ts - ?) LIMIT 1",
+        (station, ts - 10800 - 600, ts - 10800 + 600, ts - 10800),
+    ).fetchone()
+    change = row["baromin"] - earlier["baromin"] if earlier and row["baromin"] is not None else None
+    wind = row["windspeedmph"]
+    return {
+        "station": station,
+        "ts": ts,
+        "age_seconds": max(0, int(now - ts)),
+        "stale": now - ts > STALE_AFTER_SECONDS,
+        "temp": row["tempf"],
+        "feels_like": feels_like_f(row["tempf"], row["humidity"], wind),
+        "dew_point": row["dewptf"],
+        "humidity": row["humidity"],
+        "wind": wind,
+        "gust": row["windgustmph"],
+        "gust_today": day["gust"],
+        "wind_dir": row["winddir"],
+        "wind_compass": compass_point(row["winddir"]),
+        "pressure": row["baromin"],
+        "pressure_change_3h": _r(change, 3),
+        "pressure_trend": pressure_trend(change),
+        "temp_high_today": day["hi"],
+        "temp_low_today": day["lo"],
+        "rain_rate": row["rainin"],
+        "rain_daily": row["dailyrainin"],
+        "rain_weekly": row["weeklyrainin"],
+        "rain_monthly": row["monthlyrainin"],
+        "rain_yearly": row["yearlyrainin"],
+        "rain_total": row["totalrainin"],
+        "uv": row["uv"],
+        "solar": row["solarradiation"],
+    }
+
+
+# ---------------------------------------------------------------- ranges and history
+
+
+def _parse_when(text: str, zone: ZoneInfo, end_of_day: bool) -> int:
+    try:
+        if len(text) == 10:
+            d = date.fromisoformat(text)
+            if end_of_day:
+                d += timedelta(days=1)
+            return int(datetime.combine(d, dtime.min, tzinfo=zone).timestamp())
+        parsed = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise BadRange(f"bad date: {text}") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=zone)
+    return int(parsed.timestamp())
+
+
+def resolve_range(
+    conn: sqlite3.Connection,
+    station: str,
+    name: str,
+    start: str | None,
+    end: str | None,
+    zone: ZoneInfo,
+    now: float | None = None,
+) -> tuple[int, int]:
+    """Start (inclusive) and end (exclusive) of a named or custom range, in epoch seconds."""
+    now = time.time() if now is None else now
+    stop = int(now) + 1
+    if name in RANGES:
+        return int(now - RANGES[name] * 86400), stop
+    if name == "all":
+        row = conn.execute("SELECT MIN(ts) AS first FROM readings WHERE station_id = ?", (station,)).fetchone()
+        return (row["first"] if row and row["first"] is not None else int(now) - 86400), stop
+    if name == "custom":
+        if not start:
+            raise BadRange("custom range needs a start date")
+        first = _parse_when(start, zone, False)
+        last = _parse_when(end, zone, True) if end else stop
+        if last <= first:
+            raise BadRange("end must be after start")
+        return first, min(last, stop) if last > stop else last
+    raise BadRange(f"unknown range: {name}")
+
+
+def pick_resolution(first: int, last: int, requested: str | None = None) -> str:
+    if requested in STEP_SECONDS:
+        return requested
+    span = (last - first) / 86400
+    if span <= 3.1:
+        return "minute"
+    if span <= 7.1:
+        return "5min"
+    if span <= 45:
+        return "hour"
+    return "day"
+
+
+def _empty() -> dict[str, list]:
+    return {name: [] for name in SERIES}
+
+
+def _minute_series(conn, station, first, last) -> tuple[list[int], dict[str, list]]:
+    times, out = [], _empty()
+    cur = conn.execute(
+        "SELECT ts, tempf, dewptf, humidity, baromin, windspeedmph, windgustmph, winddir, rain_delta_in, "
+        "solarradiation, uv FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? ORDER BY ts",
+        (station, first, last),
+    )
+    for r in cur:
+        times.append(r["ts"])
+        out["temp"].append(r["tempf"])
+        out["temp_lo"].append(None)
+        out["temp_hi"].append(None)
+        out["dewpt"].append(r["dewptf"])
+        out["humidity"].append(r["humidity"])
+        out["baro"].append(r["baromin"])
+        out["wind"].append(r["windspeedmph"])
+        out["gust"].append(r["windgustmph"])
+        out["dir"].append(r["winddir"])
+        out["rain"].append(r["rain_delta_in"])
+        out["solar"].append(r["solarradiation"])
+        out["uv"].append(r["uv"])
+    return times, out
+
+
+class _Bucket:
+    __slots__ = ("sums", "n", "lo", "hi", "gust", "sin", "cos", "nd", "rain", "has_rain")
+
+    def __init__(self) -> None:
+        self.sums: dict[str, float] = defaultdict(float)
+        self.n: dict[str, int] = defaultdict(int)
+        self.lo = self.hi = self.gust = None
+        self.sin = self.cos = 0.0
+        self.nd = 0
+        self.rain = 0.0
+        self.has_rain = False
+
+
+def _five_minute_series(conn, station, first, last) -> tuple[list[int], dict[str, list]]:
+    buckets: dict[int, _Bucket] = {}
+    cur = conn.execute(
+        "SELECT ts, tempf, dewptf, humidity, baromin, windspeedmph, windgustmph, winddir, rain_delta_in, "
+        "solarradiation, uv FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? ORDER BY ts",
+        (station, first, last),
+    )
+    columns = (("temp", "tempf"), ("dewpt", "dewptf"), ("humidity", "humidity"), ("baro", "baromin"),
+               ("wind", "windspeedmph"), ("solar", "solarradiation"), ("uv", "uv"))
+    for r in cur:
+        b = buckets.setdefault(r["ts"] // 300 * 300, _Bucket())
+        for name, col in columns:
+            if r[col] is not None:
+                b.sums[name] += r[col]
+                b.n[name] += 1
+        t = r["tempf"]
+        if t is not None:
+            b.lo = t if b.lo is None else min(b.lo, t)
+            b.hi = t if b.hi is None else max(b.hi, t)
+        g = r["windgustmph"]
+        if g is not None:
+            b.gust = g if b.gust is None else max(b.gust, g)
+        if r["winddir"] is not None:
+            rad = math.radians(r["winddir"])
+            b.sin += math.sin(rad)
+            b.cos += math.cos(rad)
+            b.nd += 1
+        if r["rain_delta_in"] is not None:
+            b.rain += r["rain_delta_in"]
+            b.has_rain = True
+    times, out = [], _empty()
+    for ts in sorted(buckets):
+        b = buckets[ts]
+
+        def mean(name, digits, b=b):
+            return _r(b.sums[name] / b.n[name], digits) if b.n[name] else None
+
+        times.append(ts)
+        out["temp"].append(mean("temp", 1))
+        out["temp_lo"].append(b.lo)
+        out["temp_hi"].append(b.hi)
+        out["dewpt"].append(mean("dewpt", 1))
+        out["humidity"].append(mean("humidity", 0))
+        out["baro"].append(mean("baro", 3))
+        out["wind"].append(mean("wind", 1))
+        out["gust"].append(b.gust)
+        out["dir"].append(_degrees(b.sin, b.cos, b.nd))
+        out["rain"].append(_r(b.rain, 4) if b.has_rain else None)
+        out["solar"].append(mean("solar", 0))
+        out["uv"].append(mean("uv", 1))
+    return times, out
+
+
+_HOURLY_SQL = "SELECT * FROM hourly WHERE station_id = ? AND hour_start >= ? AND hour_start < ? ORDER BY hour_start"
+
+
+def _combine(rows: list[sqlite3.Row]) -> dict[str, float | None]:
+    """Merge hourly rows into one summary (a day, or a single hour)."""
+
+    def total(col):
+        return sum(r[col] or 0 for r in rows)
+
+    def span(col, fn):
+        vals = [r[col] for r in rows if r[col] is not None]
+        return fn(vals) if vals else None
+
+    def mean(metric, digits):
+        n = total(f"{metric}_n")
+        return _r(total(f"{metric}_sum") / n, digits) if n else None
+
+    return {
+        "temp": mean("temp", 1),
+        "temp_lo": span("temp_min", min),
+        "temp_hi": span("temp_max", max),
+        "dewpt": mean("dewpt", 1),
+        "humidity": mean("humidity", 0),
+        "baro": mean("baro", 3),
+        "wind": _r(total("wind_sum") / total("wind_n"), 1) if total("wind_n") else None,
+        "gust": span("gust_max", max),
+        "dir": _degrees(total("dir_sin"), total("dir_cos"), int(total("dir_n"))),
+        "rain": _r(total("rain_in"), 4),
+        "solar": mean("solar", 0),
+        "uv": mean("uv", 1),
+    }
+
+
+def _summary_series(conn, station, first, last, resolution, zone) -> tuple[list[int], dict[str, list]]:
+    rows = conn.execute(_HOURLY_SQL, (station, first, last)).fetchall()
+    groups: dict[int, list[sqlite3.Row]] = {}
+    for r in rows:
+        key = r["hour_start"] if resolution == "hour" else local_day_start(r["hour_start"], zone)
+        groups.setdefault(key, []).append(r)
+    times, out = [], _empty()
+    for key in sorted(groups):
+        merged = _combine(groups[key])
+        times.append(key)
+        for name in SERIES:
+            out[name].append(merged[name])
+    return times, out
+
+
+def history(conn, station, first, last, zone, resolution: str | None = None) -> dict:
+    res = pick_resolution(first, last, resolution)
+    if res == "minute":
+        times, series = _minute_series(conn, station, first, last)
+    elif res == "5min":
+        times, series = _five_minute_series(conn, station, first, last)
+    else:
+        times, series = _summary_series(conn, station, first, last, res, zone)
+    return {"station": station, "start": first, "end": last, "resolution": res,
+            "step": STEP_SECONDS[res], "t": times, "series": series}
+
+
+# ---------------------------------------------------------------- daily table and records
+
+
+def daily_summaries(conn, station, zone, first: int = 0, last: int | None = None) -> list[dict]:
+    """One row per local day with data, oldest first, with the hour of each extreme."""
+    last = last if last is not None else int(time.time()) + 86400
+    rows = conn.execute(_HOURLY_SQL, (station, first, last)).fetchall()
+    days: dict[int, list[sqlite3.Row]] = {}
+    for r in rows:
+        days.setdefault(local_day_start(r["hour_start"], zone), []).append(r)
+    out = []
+    for start in sorted(days):
+        group = days[start]
+        merged = _combine(group)
+        hi = max((r for r in group if r["temp_max"] is not None), key=lambda r: r["temp_max"], default=None)
+        lo = min((r for r in group if r["temp_min"] is not None), key=lambda r: r["temp_min"], default=None)
+        gu = max((r for r in group if r["gust_max"] is not None), key=lambda r: r["gust_max"], default=None)
+        out.append({
+            "day": datetime.fromtimestamp(start, zone).date().isoformat(),
+            "start": start,
+            "high": merged["temp_hi"], "high_at": hi["hour_start"] if hi else None,
+            "low": merged["temp_lo"], "low_at": lo["hour_start"] if lo else None,
+            "avg": merged["temp"],
+            "rain": merged["rain"],
+            "gust": merged["gust"], "gust_at": gu["hour_start"] if gu else None,
+            "wind_avg": merged["wind"],
+            "baro_hi": max((r["baro_max"] for r in group if r["baro_max"] is not None), default=None),
+            "baro_lo": min((r["baro_min"] for r in group if r["baro_min"] is not None), default=None),
+            "uv_max": max((r["uv_max"] for r in group if r["uv_max"] is not None), default=None),
+            "readings": sum(r["n"] for r in group),
+        })
+    return out
+
+
+def _best(days: list[dict], key: str, at: str | None, largest: bool) -> dict | None:
+    candidates = [d for d in days if d[key] is not None]
+    if not candidates:
+        return None
+    pick = (max if largest else min)(candidates, key=lambda d: d[key])
+    return {"value": pick[key], "day": pick["day"], "at": pick[at] if at else pick["start"]}
+
+
+def records(days: list[dict], zone: ZoneInfo, now: float | None = None) -> dict:
+    """Records for this month, this year and all time, from the daily summaries."""
+    now_local = datetime.fromtimestamp(time.time() if now is None else now, zone)
+    month, year = now_local.strftime("%Y-%m"), now_local.strftime("%Y")
+    scopes = {
+        "month": [d for d in days if d["day"].startswith(month)],
+        "year": [d for d in days if d["day"].startswith(year)],
+        "all": days,
+    }
+    out = {}
+    for scope, subset in scopes.items():
+        out[scope] = {
+            "hottest": _best(subset, "high", "high_at", True),
+            "coldest": _best(subset, "low", "low_at", False),
+            "wettest_day": _best([d for d in subset if d["rain"]], "rain", None, True),
+            "strongest_gust": _best(subset, "gust", "gust_at", True),
+            "highest_pressure": _best(subset, "baro_hi", None, True),
+            "lowest_pressure": _best(subset, "baro_lo", None, False),
+            "highest_uv": _best(subset, "uv_max", None, True),
+            "rain_total": round(sum(d["rain"] or 0 for d in subset), 3),
+            "days": len(subset),
+        }
+    return out
+
+
+# ---------------------------------------------------------------- CSV
+
+
+CSV_COLUMNS = (
+    ("temp", "temp_f"), ("temp_lo", "temp_low_f"), ("temp_hi", "temp_high_f"), ("dewpt", "dew_point_f"),
+    ("humidity", "humidity_pct"), ("baro", "pressure_inhg"), ("wind", "wind_mph"), ("gust", "gust_mph"),
+    ("dir", "wind_dir_deg"), ("rain", "rain_in"), ("solar", "solar_wm2"), ("uv", "uv_index"),
+)
+
+
+def csv_lines(data: dict, zone: ZoneInfo):
+    series = data["series"]
+    used = [(k, h) for k, h in CSV_COLUMNS if any(v is not None for v in series[k])]
+    yield "time_local,time_utc," + ",".join(h for _, h in used) + "\r\n"
+    for i, ts in enumerate(data["t"]):
+        local = datetime.fromtimestamp(ts, zone).isoformat(timespec="seconds")
+        utc = datetime.fromtimestamp(ts, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cells = ["" if series[k][i] is None else f"{series[k][i]:g}" for k, _ in used]
+        yield f"{local},{utc}," + ",".join(cells) + "\r\n"

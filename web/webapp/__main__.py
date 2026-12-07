@@ -30,7 +30,7 @@ def main() -> None:
     cfg = load_config()
     setup_logging("web", cfg.log_dir)
     logging.getLogger(__name__).info("starting web page")
-    uvicorn.run(create_app(), host=cfg.web_host, port=cfg.web_port, access_log=False, log_config=None)
+    uvicorn.run(create_app(cfg), host=cfg.web_host, port=cfg.web_port, access_log=False, log_config=None)
 
 
 if __name__ == "__main__":
