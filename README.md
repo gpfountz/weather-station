@@ -46,6 +46,18 @@ sudo docker exec weather-station-proxy python -m weather_common.testdata delete 
 
 Add `--db /path/to/copy.sqlite3` (before the command) to work on a separate database. A few dates hold edge cases: a six hour gap, a heat spike, a cold plunge, a 78 mph gust, 4.2 inches of rain in two hours, and a day with no UV or solar readings.
 
+## Loading past data
+
+Past readings come from Weather Underground's history API, using `WU_API_KEY` from `config/.env`. The service allows 30 requests a minute and 1500 a day, and one request returns one day (about 5 minute observations), so ten years takes a few days of runs. A run can be stopped and started again; each day is stored in one transaction. History stops at the first reading the receiver stored itself and never overwrites it.
+
+```
+sudo docker exec weather-station-proxy python -m weather_common.backfill probe --station <ID> --date 2025-06-01
+sudo docker exec -d weather-station-proxy python -m weather_common.backfill run --station <ID>
+sudo docker exec weather-station-proxy python -m weather_common.backfill status --station <ID>
+```
+
+`probe` fetches one day and prints what came back (the key is masked) without storing anything. `run` goes newest to oldest, stops after 1400 requests or when the service keeps answering 429, and exits with status 2 in that case; run it again the next day. Rows are tagged `wu-history`. Values are 5 minute averages, so daily highs and lows from this period are slightly smoother than from live readings. Weekly, monthly, yearly and total rain are not in the history data and stay empty for these rows; daily rain is.
+
 ## Health checks
 
 Each answers `200 ok`, or `503` with a one-line reason. Monit on OPNsense alerts on each separately.
