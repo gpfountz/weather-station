@@ -53,6 +53,7 @@ function showBanner(text) {
 }
 
 // ---------------------------------------------------------------- current conditions
+let arrowAngle = null;
 function drawCompass(deg) {
   const svg = $("compass");
   if (!svg.firstChild) {
@@ -63,13 +64,19 @@ function drawCompass(deg) {
       marks += `<line class="tick" x1="${(r1 * Math.sin(a)).toFixed(1)}" y1="${(-r1 * Math.cos(a)).toFixed(1)}" x2="${(88 * Math.sin(a)).toFixed(1)}" y2="${(-88 * Math.cos(a)).toFixed(1)}"/>`;
     }
     marks += '<text y="-103">N</text><text x="103">E</text><text y="103">S</text><text x="-103">W</text>';
-    // The wind blows from the rim towards the centre, so the arrow sits on the side the wind comes from and points inward.
-    marks += '<g class="arrow" id="arrow"><path d="M0 -26 L12 -66 L0 -57 L-12 -66 Z"/></g>';
+    // The wind blows from the rim towards the centre, so the arrow sits on the ring at the side the wind
+    // comes from and points inward. It straddles the ring (r=88): tip inside, wing tips just past it, clear of the N/E/S/W letters.
+    marks += '<g class="arrow" id="arrow"><path d="M0 -54 L15 -93 L0 -83 L-15 -93 Z"/></g>';
     svg.innerHTML = marks;
   }
   const arrow = $("arrow");
   arrow.style.display = deg === null ? "none" : "";
-  if (deg !== null) arrow.setAttribute("transform", `rotate(${deg})`);
+  if (deg !== null) {
+    // Keep a running angle so the slide always takes the short way round (350° to 10° turns 20°, not 340°).
+    if (arrowAngle === null) arrowAngle = deg;
+    else arrowAngle += ((((deg - arrowAngle) % 360) + 540) % 360) - 180;
+    arrow.style.transform = `rotate(${arrowAngle}deg)`;
+  }
   svg.setAttribute("aria-label", deg === null ? "Wind direction unknown" : `Wind from ${deg} degrees`);
 }
 
