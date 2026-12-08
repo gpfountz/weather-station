@@ -53,9 +53,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     app = FastAPI(title="Weather station web", docs_url=None, redoc_url=None, openapi_url=None)
     cache: dict[tuple, tuple[float, object]] = {}
 
-    def open_db() -> sqlite3.Connection:
+    def open_db(shared: bool = False) -> sqlite3.Connection:
         try:
-            return db.connect(cfg.db_path, read_only=True)
+            return db.connect(cfg.db_path, read_only=True, shared=shared)
         except sqlite3.Error as exc:
             log.warning("database not readable: %s", exc)
             raise HTTPException(503, "database not available") from exc
@@ -103,7 +103,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def load_history(conn, station, range_, start, end, res):
         try:
             first, last = queries.resolve_range(conn, station, range_, start, end, zone)
-            return queries.history(conn, station, first, last, zone, res)
+            return queries.history(conn, station, first, last, zone, res, cfg.max_history_points)
         except queries.BadRange as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -129,15 +129,34 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         end: str | None = None,
         res: str | None = Query(None, pattern="^(minute|5min|hour|day)$"),
     ):
-        conn = open_db()
+        # The connection is used while the response streams, from the server's worker threads.
+        conn = open_db(shared=True)
         try:
             sid = visible(conn, station)
-            data = load_history(conn, sid, range, start, end, res)
-        finally:
+            try:
+                first, last = queries.resolve_range(conn, sid, range, start, end, zone)
+            except queries.BadRange as exc:
+                raise HTTPException(400, str(exc)) from exc
+            wanted = queries.pick_resolution(first, last, res)
+            resolution = queries.fit_resolution(first, last, wanted, cfg.max_export_points)
+            if resolution == "minute":
+                lines = queries.minute_csv_lines(conn, sid, first, last, zone)
+            else:
+                data = queries.history(conn, sid, first, last, zone, resolution)
+                lines = queries.csv_lines(data, zone)
+        except BaseException:
             conn.close()
-        name = f"{sid}-{data['resolution']}-{time.strftime('%Y%m%d', time.gmtime(data['start']))}.csv"
+            raise
+        name = f"{sid}-{resolution}-{time.strftime('%Y%m%d', time.gmtime(first))}.csv"
         headers = {"Content-Disposition": f'attachment; filename="{name}"', **NO_CACHE}
-        return StreamingResponse(queries.csv_lines(data, zone), media_type="text/csv", headers=headers)
+
+        def stream():
+            try:
+                yield from lines
+            finally:
+                conn.close()
+
+        return StreamingResponse(stream(), media_type="text/csv", headers=headers)
 
     def daily(conn, station):
         key = ("daily", station)

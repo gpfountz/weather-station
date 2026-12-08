@@ -93,6 +93,7 @@ class Receiver:
         self._wu_queues: dict[str, queue.Queue[WuItem]] = {}
         self._wu_threads: dict[str, threading.Thread] = {}
         self._lock = threading.Lock()  # guards _wu_queues and _wu_threads
+        self._refused: set[str] = set()  # station IDs already logged as refused
 
         conn = db.connect(cfg.db_path)
         try:
@@ -112,6 +113,19 @@ class Receiver:
             thread.start()
 
     # ---- intake -----------------------------------------------------------------
+
+    def refusal(self, station_id: str) -> str | None:
+        """Why uploads from this station are refused, or None when they are accepted."""
+        if self.cfg.allowed_stations and station_id not in self.cfg.allowed_stations:
+            reason = "station is not in allowed_stations"
+        elif not self.state.has_room_for(station_id, self.cfg.max_stations):
+            reason = f"already {self.cfg.max_stations} stations registered (max_stations)"
+        else:
+            return None
+        if station_id not in self._refused and len(self._refused) < 1000:
+            self._refused.add(station_id)
+            log.warning("refusing uploads from %s: %s", station_id, reason)
+        return reason
 
     def submit(self, upload: Upload, path: str, raw_query: str, received_at: float) -> None:
         """Queue an upload. Touches memory only, so it never waits on the database or on
@@ -254,6 +268,7 @@ class Receiver:
 
     def _wu_loop(self, station_id: str, q: queue.Queue[WuItem]) -> None:
         conn = db.connect(self.cfg.db_path)
+        idle_since = time.monotonic()
         try:
             while True:
                 try:
@@ -261,12 +276,27 @@ class Receiver:
                 except queue.Empty:
                     if self.stop.is_set():
                         break
+                    if time.monotonic() - idle_since > self.cfg.wu_idle_timeout_s and self._retire_wu_worker(station_id, q):
+                        break
                     continue
                 if self.stop.is_set():
                     break  # the row stays in wu_queue and is sent after the restart
                 self._process_wu(item, conn)
+                idle_since = time.monotonic()
         finally:
             conn.close()
+
+    def _retire_wu_worker(self, station_id: str, q: queue.Queue[WuItem]) -> bool:
+        """Remove an idle worker's queue. submit() puts items under the same lock, so an item
+        can never be left in a queue nobody reads. Returns False if one just arrived."""
+        with self._lock:
+            if not q.empty():
+                return False
+            if self._wu_queues.get(station_id) is q:
+                del self._wu_queues[station_id]
+                self._wu_threads.pop(station_id, None)
+        log.info("stopped the idle forwarding worker for %s", station_id)
+        return True
 
     def _process_wu(self, item: WuItem, conn) -> None:
         while True:
@@ -360,7 +390,9 @@ class Receiver:
             self._db_thread.join(FINISH_GRACE_S)
             if self._db_thread.is_alive():
                 log.error("the database worker is still busy; the reading it holds may be lost")
-        for thread in [self._persist_thread, self._maintenance_thread, *self._wu_threads.values()]:
+        with self._lock:
+            wu_threads = list(self._wu_threads.values())
+        for thread in [self._persist_thread, self._maintenance_thread, *wu_threads]:
             thread.join(max(0.0, deadline - time.monotonic()))
         if not self._db_thread.is_alive():
             leftover = self._db_queue.qsize()

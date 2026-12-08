@@ -25,6 +25,15 @@ wu_scheme = "http"
 # Stations that are stored but never forwarded to Weather Underground, and that are
 # left out of the overall /health result.
 local_only_stations = ["TEST"]
+# Only these station IDs are accepted. Empty (the default) accepts any ID and registers it on
+# first upload; fill it in to lock the receiver down, e.g. ["KVABENTM9", "TEST"].
+allowed_stations = []
+# The most stations that will be registered. Uploads from further new IDs are refused.
+max_stations = 10
+# A dateutc more than this many seconds from the arrival time is ignored (arrival time is used).
+max_clock_skew_s = 86400
+# A Weather Underground worker with nothing to send for this long is stopped.
+wu_idle_timeout_s = 600
 
 [retry]
 # An item is retried every retry_interval_s, each attempt giving up after
@@ -52,3 +61,6 @@ snapshot_max_age_h = 36
 web_host = "0.0.0.0"
 web_port = 8091
 hide_test_station = false
+# A history response holds at most this many points; finer resolutions are coarsened to fit.
+max_history_points = 20000
+max_export_points = 250000

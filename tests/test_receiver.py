@@ -235,7 +235,8 @@ def test_overall_health_lists_each_station(cfg, wu):
 
 
 def test_nightly_maintenance_snapshots_and_clears_old_raw_text(cfg, wu):
-    with TestClient(create_app(cfg)) as client:
+    no_skew_limit = type(cfg)(**{**cfg.__dict__, "max_clock_skew_s": 1e12})
+    with TestClient(create_app(no_skew_limit)) as client:
         upload(client, "ID=KTEST1&tempf=1&dateutc=2020-01-01+00:00:00")
         assert wait_for(lambda: len(readings(cfg)) == 1)
         client.app.state.receiver.run_maintenance("20261207")
@@ -368,3 +369,55 @@ def test_the_newest_snapshot_on_disk_is_remembered_across_a_restart(cfg, wu):
     (cfg.backup_dir / "weather-20261201.sqlite3").write_bytes(b"x")
     with TestClient(create_app(cfg)) as client:
         assert client.app.state.receiver.state.snapshot.last_ok_at is not None
+
+
+def test_a_wrong_dateutc_is_ignored_and_the_arrival_time_is_stored(cfg, wu):
+    with TestClient(create_app(cfg)) as client:
+        before = time.time()
+        upload(client, "ID=KTEST1&tempf=1&dateutc=2020-01-01+00:00:00")
+        upload(client, "ID=KTEST1&tempf=2&dateutc=2999-01-01+00:00:00")
+        upload(client, "ID=KTEST1&tempf=3&dateutc=now")
+        assert wait_for(lambda: len(readings(cfg)) == 3)
+        assert wait_for(lambda: len(wu.requests) == 3)
+    assert all(before - 1 <= r["ts"] <= time.time() + 1 for r in readings(cfg))
+    assert "dateutc=2020-01-01" in wu.requests[0]  # what is forwarded is still unmodified
+
+
+def test_a_recent_dateutc_is_kept(cfg, wu):
+    stamp = time.strftime("%Y-%m-%d+%H:%M:%S", time.gmtime(time.time() - 3600))
+    with TestClient(create_app(cfg)) as client:
+        upload(client, f"ID=KTEST1&tempf=1&dateutc={stamp}")
+        assert wait_for(lambda: len(readings(cfg)) == 1)
+    assert abs(readings(cfg)[0]["ts"] - (time.time() - 3600)) < 5
+
+
+def test_only_allowed_stations_are_accepted_when_the_list_is_set(cfg, wu):
+    locked = type(cfg)(**{**cfg.__dict__, "allowed_stations": ("KTEST1",)})
+    with TestClient(create_app(locked)) as client:
+        assert upload(client).status_code == 200
+        r = upload(client, "ID=OTHER1&tempf=1&dateutc=now")
+        assert r.status_code == 403 and "allowed_stations" in r.text
+        assert wait_for(lambda: len(readings(cfg)) == 1)
+        assert client.get("/health/console/OTHER1").status_code == 404
+    assert len(wu.requests) == 1
+
+
+def test_the_number_of_stations_is_capped(cfg, wu):
+    capped = type(cfg)(**{**cfg.__dict__, "max_stations": 2})
+    with TestClient(create_app(capped)) as client:
+        assert upload(client, "ID=A1&tempf=1&dateutc=now").status_code == 200
+        assert upload(client, "ID=B1&tempf=1&dateutc=now").status_code == 200
+        assert upload(client, "ID=C1&tempf=1&dateutc=now").status_code == 403
+        assert upload(client, "ID=A1&tempf=2&dateutc=now").status_code == 200  # known stations still work
+        assert wait_for(lambda: len(readings(cfg)) == 3)
+
+
+def test_idle_forwarding_workers_stop_and_restart_on_demand(cfg, wu):
+    quick = type(cfg)(**{**cfg.__dict__, "wu_idle_timeout_s": 0.3})
+    with TestClient(create_app(quick)) as client:
+        receiver = client.app.state.receiver
+        upload(client)
+        assert wait_for(lambda: len(wu.requests) == 1)
+        assert wait_for(lambda: receiver._wu_threads == {}, timeout=5)
+        upload(client)
+        assert wait_for(lambda: len(wu.requests) == 2)
