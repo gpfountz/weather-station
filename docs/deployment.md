@@ -52,13 +52,13 @@ sudo ./scripts/deploy_web.sh     # the web page only
 sudo ./scripts/deploy_all.sh     # both, pulling once
 ```
 
-Each script checks it is running as root on the host named `diskstation` with DSM's `/etc/synoinfo.conf`, pulls `main` using your deploy key (git runs as the user who ran `sudo`), and builds the image tagged with the short commit **while the running container keeps running**. Only then does it swap: stop the old container, fix the ownership of `data/` if needed, start the new one, and wait for Docker to report it healthy (the receiver must also report its database healthy on `/health/db`). If that fails, the previously deployed image is put back and the script exits with an error. A failed build leaves the running container alone. The swap takes a few seconds, so with one upload a minute at most one reading is missed.
+Each script checks it is running as root on the host named `diskstation` with DSM's `/etc/synoinfo.conf`, pulls `main` using your deploy key (git runs as the user who ran `sudo`), and builds the image tagged with the short commit **while the running container keeps running**. Only then does it swap: stop the old container, give `data/` to the container user, start the new one, and wait for Docker to report it healthy (the receiver must also report its database healthy on `/health/db`). If that fails, the previously deployed image is put back and the script exits with an error. A failed build leaves the running container alone. The swap takes a few seconds, so with one upload a minute at most one reading is missed.
 
 The last 5 images per service are kept (`weather-station-proxy:<commit>`); `.deployed/<service>.history` lists the ones that ran healthy, newest last.
 
 ### Containers run unprivileged
 
-The containers run as a normal user with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The user is `WS_UID:WS_GID` from `config/.env` if set, otherwise the user who ran `sudo` (check yours with `id`). The first deploy after this change gives `data/` to that user automatically (the old containers ran as root); later deploys leave it alone.
+The containers run as a normal user with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The user is `WS_UID:WS_GID` from `config/.env` if set, otherwise the user who ran `sudo` (check yours with `id`). Every deploy gives `data/` to that user (`chown -R`, after the old container has stopped and before the new one starts), because the old containers ran as root and left root-owned files behind.
 
 ## Rolling back
 

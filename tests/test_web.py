@@ -80,8 +80,6 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
 
 
 def test_stale_flag_when_no_recent_reading(data_dir):
-    import sqlite3
-    from datetime import UTC, datetime
     from zoneinfo import ZoneInfo
 
     from webapp import queries
@@ -195,6 +193,46 @@ def test_database_missing_gives_503_and_health_says_so(tmp_path):
     assert c.get("/health-web").status_code == 503  # the page is not healthy without its database
 
 
+def test_the_local_only_setting_decides_which_station_is_the_test_one(tmp_path):
+    conn = db.connect(tmp_path / "weather.sqlite3")
+    db.init_db(conn)
+    for station in ("DEMO", "TEST", "K1"):
+        conn.execute("INSERT INTO stations (id, display_name, first_seen, last_seen) VALUES (?, ?, 0, 0)", (station, station))
+    conn.commit()
+    conn.close()
+    ids = [s["id"] for s in make_client(tmp_path, local_only_stations=("DEMO",)).get("/api/stations").json()]
+    assert ids == ["K1", "TEST", "DEMO"]  # DEMO is the local-only one, so it goes last
+    hidden = make_client(tmp_path, local_only_stations=("DEMO",), hide_test_station=True)
+    assert [s["id"] for s in hidden.get("/api/stations").json()] == ["K1", "TEST"]
+
+
+def test_daily_summaries_handle_the_daylight_saving_change(tmp_path):
+    from zoneinfo import ZoneInfo
+
+    from weather_common import db
+    from weather_common.parse import parse_upload
+    from webapp import queries
+
+    zone = ZoneInfo("America/New_York")
+    conn = db.connect(tmp_path / "w.sqlite3")
+    db.init_db(conn)
+    start = int(__import__("datetime").datetime(2026, 3, 8, 0, 0, tzinfo=zone).timestamp())  # spring forward: 23 hours
+    for minute in range(0, 23 * 60 + 60 * 24, 30):
+        ts = start + minute * 60
+        db.ingest_reading(conn, parse_upload("ID=K1&tempf=50", ts), ts)
+    days = queries.daily_summaries(conn, "K1", zone)
+    assert [d["day"] for d in days][:2] == ["2026-03-08", "2026-03-09"]
+    assert days[0]["readings"] == 46  # a 23-hour local day at one reading per half hour
+    assert days[1]["readings"] == 48
+
+
+def test_a_locked_or_unreadable_database_gives_503_not_a_crash(tmp_path):
+    (tmp_path / "weather.sqlite3").write_bytes(b"this is not a database")
+    c = make_client(tmp_path)
+    assert c.get("/api/stations").status_code == 503
+    assert c.get("/health-web").status_code == 503
+
+
 def test_history_is_coarsened_to_stay_under_the_point_limit(data_dir):
     c = make_client(data_dir, max_history_points=500)
     d = c.get("/api/history?range=7d&res=minute").json()
@@ -213,7 +251,7 @@ def test_the_csv_export_is_coarsened_over_its_own_limit_and_streams(data_dir):
     c = make_client(data_dir, max_export_points=500)
     r = c.get("/api/export.csv?range=24h&res=minute")
     rows = list(csv.reader(io.StringIO(r.text)))
-    assert r.status_code == 200 and "-5min-" in r.headers["content-disposition"] or "-hour-" in r.headers["content-disposition"]
+    assert (r.status_code == 200 and "-5min-" in r.headers["content-disposition"]) or "-hour-" in r.headers["content-disposition"]
     assert 1 < len(rows) <= 501
 
 

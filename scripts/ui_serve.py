@@ -18,15 +18,16 @@
 """
 
 import sys
-import uvicorn
 from pathlib import Path
+
+import uvicorn
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "common"), str(ROOT / "web")]
 
-from weather_common import db, testdata  # noqa: E402
-from weather_common.config import Config  # noqa: E402
-from webapp.app import create_app  # noqa: E402
+from weather_common import db, testdata
+from weather_common.config import Config
+from webapp.app import create_app
 
 data = Path(sys.argv[1] if len(sys.argv) > 1 else "/tmp/ws-ui-data")
 data.mkdir(parents=True, exist_ok=True)

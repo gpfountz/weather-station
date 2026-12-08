@@ -1,0 +1,104 @@
+# Architecture
+
+How the weather station service fits together, and why it is built the way it is. Day-to-day procedures are in [runbook.md](runbook.md); deployment is in [deployment.md](deployment.md).
+
+## The flow
+
+```
+Ambient WS2902 console ──HTTP GET once a minute──▶ receiver (weather-station-proxy, :8090)
+   (IoT VLAN, Wi-Fi)                                   │ 1. replies "success" at once
+                                                       ├─▶ database worker ──▶ SQLite (data/weather.sqlite3)
+                                                       └─▶ forwarding worker ──▶ Weather Underground (unchanged request)
+
+Browser ──▶ Caddy (on the router) ──▶ web page (weather-station-web, :8091) ──▶ SQLite (read-only)
+
+Monit (on the router) polls the receiver's /health URLs and sends the alert mail.
+```
+
+- The console's "Customized" upload server is set to the receiver instead of Weather Underground. The Ambient Weather Network upload is separate and untouched.
+- Both containers listen only on the DiskStation's IoT-network address (`BIND_ADDR`). The network is segmented by VLAN: the main network can reach the IoT network, not the reverse, so the receiver and the web page both sit on the IoT side, and Caddy proxies the web page for the main network and for VPN clients (WireGuard on the router, using its DNS names).
+- There is no login on the web page; it is reachable from the LAN and over the VPN only.
+- Two containers are built from one repository (shared `common/`), so the receiver can be redeployed without touching the web page.
+
+## The receiver
+
+Source: `proxy/receiver/` (`app.py` HTTP, `service.py` queues and workers, `forward.py` WU client, `health.py` and `state.py` health checks).
+
+**Acknowledge first.** The upload handler parses the query, replies `success` (the same body Weather Underground sends) and puts the reading on two in-memory queues. It never touches SQLite or the network, so a slow disk or an unreachable Weather Underground cannot make the console time out.
+
+**Two independent workers**, each with its own FIFO queue:
+
+- The **database worker** writes the reading and its hourly summary in one transaction. A temporary failure (database busy, locked, I/O error) is retried every 5 s for up to 5 minutes, counted from arrival. After that, or at once for an error that retrying cannot fix, the reading is appended to `data/fallback/db_failed.jsonl` for later replay, with the password masked.
+- One **forwarding worker per station** sends the original request to Weather Underground byte for byte, including `dateutc=now`. Success is HTTP 200 with a body starting `success`. Failures are retried every 5 s with a 10 s attempt timeout; after 5 minutes the reading is dropped and logged. Idle workers stop after 10 minutes and restart on demand.
+
+**Persistence of pending forwards.** A persister thread writes each pending forward to the `wu_queue` table, so a restart does not lose it; the row is deleted when the forward is delivered or dropped. On start, rows older than the retry window are dropped and logged (they would reach Weather Underground stamped "now", long after the reading), and newer ones keep timing their window from when they arrived.
+
+**Shutdown.** The database queue is drained for up to 25 s (the container has a 40 s stop grace). If the worker is still busy, it finishes the reading it is writing, and whatever is left in the queue goes to the fallback file. Unsent forwards stay in `wu_queue`.
+
+**Maintenance** (once a night after 2 AM New York time): write a snapshot with SQLite's backup API (`data/backups/weather-YYYYMMDD.sqlite3`, newest 7 kept), then clear the raw request text from readings older than 3 years. A failed run is retried hourly and shows on `/health/snapshot`.
+
+**Health.** The workers update in-memory state that the `/health*` URLs report (see the runbook). Alerting is deliberately not built in: the receiver only reports, and Monit on the router decides when to mail. A database failure only shows after the 5-minute window has been used up, and a forwarding failure likewise, so a short blip does not alert.
+
+**Stations.** Every upload carries a Weather Underground station ID. An unknown ID auto-registers on first upload, up to `max_stations`, unless `allowed_stations` is set. Station `TEST` (and anything in `local_only_stations`) is stored but never forwarded and never fails `/health`. A `dateutc` more than a day from arrival is ignored in favour of the arrival time (the forwarded request is still unmodified).
+
+**Passwords.** The console's password is masked in stored text, logs and the fallback file. The one place it is held is `wu_queue`, for forwards not yet delivered, because Weather Underground needs it. The web server's access log is off for the same reason.
+
+## The database
+
+SQLite in WAL mode, in a mounted volume (`data/`), UTC timestamps. The receiver writes; the web page opens it read-only. Code: `common/weather_common/db/`.
+
+| Table | Purpose |
+| --- | --- |
+| `stations` | one row per station: id, display name, first and last seen |
+| `readings` | every reading, all fields (including indoor and second-sensor values, stored but not shown), source tag (`live`, `wu-history`, `replay`), masked raw query, rain since the previous reading |
+| `hourly` | one row per station and UTC hour: min, max, sum and count for each measure, vector-averaged wind direction, max gust, rain; the base for daily, monthly and long-range views |
+| `backfill_days` | days already loaded from Weather Underground, so a run can resume |
+| `wu_queue` | forwards still owed to Weather Underground |
+
+- **Rain** is derived from the console's daily counter: the delta between readings, treating a drop as the midnight reset.
+- **Duplicates.** `readings` has a unique index on `(station_id, ts, source)`; ingest ignores a duplicate and does not count it in `hourly`. This makes fallback replay and a re-sent upload harmless.
+- **Migrations** (`db/migrations.py`) are an ordered list keyed on `PRAGMA user_version`. Each runs in its own transaction; if the database holds readings, a `premigrate-vN-*` snapshot is taken first. A database newer than the code is refused. Never edit a migration that has shipped; add a new one.
+- **Size.** About 525,000 rows and 250 MB a year at one reading a minute. Readings are never purged; only the raw request text is cleared after 3 years.
+- **Hourly rebuild** (`weather_common.cli rebuild-hourly`) recomputes the summaries one UTC day at a time, in short transactions, so it never blocks the receiver for long.
+
+## Past data (backfill)
+
+`common/weather_common/backfill.py` loads history from Weather Underground's personal weather station history API (about 5-minute observations, one request per day, newest first). Each day is stored in one transaction together with its rebuilt hourly rows, so a stopped run leaves nothing half-counted. It stops at the first live reading, never overwrites live data, honours the 1500-requests-a-day limit and pauses on rate limiting, and takes a lock so two runs cannot overlap.
+
+## The web page
+
+Source: `web/webapp/` (`app.py` routes, `queries.py` SQL and shaping, `static/` the single-page front end). It refreshes every 10 s and follows the device's light or dark setting. History is served at the resolution that fits the range (minute, 5-minute average, hourly, daily) and is coarsened automatically to at most 20,000 points; CSV export streams from the database. Imperial units, America/New_York display times, a station picker that remembers the last choice. A database error during a request is a 503, and `/health-web` reports whether the database is readable.
+
+## Code layout
+
+```
+common/weather_common/
+  config.py       settings (TOML plus WS_DATA_DIR), every setting has a default
+  parse.py        upload parsing, password masking, clock-skew guard
+  derived.py      feels-like, compass point, pressure trend, local-day helpers
+  db/             layout, connection, migrations, hourly, readings, forwards, maintenance, history
+                  (weather_common.db re-exports everything)
+  backfill.py     history importer       cli.py   maintenance commands
+  testdata.py     synthetic TEST station logs.py   rotating log files
+proxy/receiver/   the receiver            web/webapp/   the web page
+scripts/          deploy, rollback, header check, UI check helpers
+tests/            pytest; CI also runs ruff, mypy and a container smoke test
+```
+
+Every source file carries the GPLv3 header (`scripts/check_headers.py`, enforced by a test). CI (`.github/workflows/tests.yml`) runs lint, types and tests, then builds and starts both containers and sends a test upload.
+
+## Deployment model
+
+One clone on the DiskStation, deployed by scripts rather than a registry: pull `main`, build commit-tagged images while the old containers run, swap, wait for healthy, roll back on failure (`scripts/lib.sh`, `rollback.sh`). The containers run unprivileged as `WS_UID:WS_GID` with a read-only root filesystem and no capabilities. Config and secrets live outside the container (`config/`, mounted read-only); data lives in `data/`. Backups are the nightly snapshots plus Hyper Backup of `/docker` to a second DiskStation.
+
+## Decisions and why
+
+- **Forward unmodified.** Weather Underground sees exactly what the console sent, so the receiver can never corrupt or reorder a station's data there, and removing the receiver is a one-line change on the console.
+- **Ack from memory, workers in the background.** The console must never wait on the disk or the internet; losing a forward is better than blocking a reading, and the database write has its own fallback file.
+- **Time-boxed retries, then log and drop.** A forward delivered long after the fact would be filed at the wrong time by Weather Underground (`dateutc=now`), so late items are dropped instead of replayed. The database write, by contrast, goes to a file so no reading is thrown away.
+- **Auto-register stations, with an optional allow-list and a cap.** Convenient for a home setup; `allowed_stations` locks it down if it ever becomes a concern.
+- **No built-in email.** Monit already watches the rest of the network; the receiver exposes honest 200/503 health URLs and Monit does the alerting, including reminders and recovery mail.
+- **SQLite and one writer.** The volume is small (hundreds of thousands of rows a year); one writer process with WAL and read-only readers needs no database server.
+- **Hourly summary table.** Long-range charts and records read a few thousand rows instead of millions; the summaries can always be rebuilt from `readings`.
+- **Two containers, one image source.** The web page can be redeployed or fail without touching ingestion.
+- **Unprivileged containers, ownership fixed on every deploy.** Limits the damage of a bug; the cost is that `data/` must belong to the container user, which the deploy script enforces.
