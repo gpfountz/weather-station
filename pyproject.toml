@@ -23,3 +23,28 @@ license-files = ["LICENSE"]
 [tool.pytest.ini_options]
 pythonpath = ["common", "proxy", "web"]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["config", "data"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "RUF", "S110", "PLW1510"]
+ignore = ["E501"]  # line length is a formatter matter; long SQL and messages are fine
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["RUF012", "RUF059", "E402"]
+"scripts/*" = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["weather_common", "receiver", "webapp", "conftest"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["common", "proxy", "web", "scripts"]
+mypy_path = ["common", "proxy", "web"]
+explicit_package_bases = true
+check_untyped_defs = true
+warn_unused_ignores = true
+ignore_missing_imports = true

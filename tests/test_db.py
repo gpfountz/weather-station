@@ -94,7 +94,7 @@ def test_rebuild_matches_the_incremental_summaries(conn):
     assert db.rebuild_hourly(conn) == 260
     after = snapshot()
     assert len(before) == len(after)
-    for a, b in zip(before, after):
+    for a, b in zip(before, after, strict=True):
         assert a == pytest.approx(b)
 
 
@@ -158,7 +158,7 @@ def test_rebuild_works_day_by_day_and_clears_stale_rows(conn):
     after = [tuple(r) for r in conn.execute("SELECT * FROM hourly ORDER BY station_id, hour_start")]
     rebuilt = [r for r in after if r[0] == "K1"]
     assert len(rebuilt) == len(good)
-    for a, b in zip(good, rebuilt):
+    for a, b in zip(good, rebuilt, strict=True):
         assert [round(x, 9) if isinstance(x, float) else x for x in a] == [round(x, 9) if isinstance(x, float) else x for x in b]
     assert not any(r[0] == "GONE" for r in after)
     assert all(r[1] >= base for r in after)

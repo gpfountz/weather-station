@@ -344,7 +344,8 @@ def enqueue_wu(conn: sqlite3.Connection, station_id: str, received_at: float, pa
             "INSERT INTO wu_queue (station_id, received_at, path, raw_query) VALUES (?, ?, ?, ?)",
             (station_id, received_at, path, raw_query),
         )
-    return int(cur.lastrowid)
+    assert cur.lastrowid is not None
+    return cur.lastrowid
 
 
 def delete_wu(conn: sqlite3.Connection, row_id: int) -> None:

@@ -98,6 +98,7 @@ def run(root, environment, script, *args, **extra):
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,
     )
 
 
@@ -132,7 +133,7 @@ def test_the_running_container_is_only_stopped_after_the_build_succeeds(env):
     root, environment, log = env
     run(root, environment, "deploy_proxy.sh")
     c = calls(log)
-    assert next(i for i, l in enumerate(c) if "build proxy" in l) < next(i for i, l in enumerate(c) if "stop proxy" in l)
+    assert next(i for i, line in enumerate(c) if "build proxy" in line) < next(i for i, line in enumerate(c) if "stop proxy" in line)
 
 
 def test_the_first_deploy_remembers_the_image_that_was_running(env):
@@ -151,7 +152,7 @@ def test_data_ownership_is_fixed_only_when_it_is_wrong(env):
     run(root, environment, "deploy_proxy.sh")
     c = calls(log)
     assert f"chown -R 4242:4243 {root}/data" in c
-    assert next(i for i, l in enumerate(c) if "stop proxy" in l) < next(i for i, l in enumerate(c) if l.startswith("chown"))
+    assert next(i for i, line in enumerate(c) if "stop proxy" in line) < next(i for i, line in enumerate(c) if line.startswith("chown"))
 
 
 def test_a_failing_database_check_counts_as_unhealthy_and_rolls_back(env):
@@ -177,7 +178,7 @@ def test_deploy_all_pulls_once_then_proxy_then_web(env):
     assert result.returncode == 0, result.stderr + result.stdout
     c = calls(log)
     assert sum("merge --ff-only" in line for line in c) == 1
-    assert next(i for i, l in enumerate(c) if "build proxy" in l) < next(i for i, l in enumerate(c) if "build web" in l)
+    assert next(i for i, line in enumerate(c) if "build proxy" in line) < next(i for i, line in enumerate(c) if "build web" in line)
 
 
 @pytest.mark.parametrize(
