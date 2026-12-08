@@ -52,7 +52,23 @@ sudo ./scripts/deploy_web.sh     # the web page only
 sudo ./scripts/deploy_all.sh     # both, pulling once
 ```
 
-Each script checks it is running as root on the host named `diskstation` with DSM's `/etc/synoinfo.conf`, pulls `main` using your deploy key (git runs as the user who ran `sudo`), tags the running image as `previous`, builds, recreates its container, and waits for Docker to report it healthy. If it does not become healthy, the previous image is put back and the script exits with an error. A failed build leaves the running container alone.
+Each script checks it is running as root on the host named `diskstation` with DSM's `/etc/synoinfo.conf`, pulls `main` using your deploy key (git runs as the user who ran `sudo`), and builds the image tagged with the short commit **while the running container keeps running**. Only then does it swap: stop the old container, fix the ownership of `data/` if needed, start the new one, and wait for Docker to report it healthy (the receiver must also report its database healthy on `/health/db`). If that fails, the previously deployed image is put back and the script exits with an error. A failed build leaves the running container alone. The swap takes a few seconds, so with one upload a minute at most one reading is missed.
+
+The last 5 images per service are kept (`weather-station-proxy:<commit>`); `.deployed/<service>.history` lists the ones that ran healthy, newest last.
+
+### Containers run unprivileged
+
+The containers run as a normal user with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The user is `WS_UID:WS_GID` from `config/.env` if set, otherwise the user who ran `sudo` (check yours with `id`). The first deploy after this change gives `data/` to that user automatically (the old containers ran as root); later deploys leave it alone.
+
+## Rolling back
+
+```
+sudo ./scripts/rollback.sh                  # both services go back to their previous good deploy
+sudo ./scripts/rollback.sh 1a2b3c4          # both go to the image built from that commit
+sudo ./scripts/rollback.sh --only proxy     # one service
+```
+
+This swaps images only; the clone stays where it is, so the next deploy script run builds `main` again. If a release changed the database schema, read "Schema changes and rolling back" below first.
 
 The scripts refuse to run if the clone is not on `main` or has local changes. They never run `git clean`.
 

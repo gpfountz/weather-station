@@ -28,9 +28,14 @@ DOCKER = r"""#!/bin/bash
 echo "docker $*" >> "$STUB_LOG"
 case "$1 $2" in
   "compose version") exit 0 ;;
-  "image inspect") exit "${STUB_HAS_IMAGE:-0}" ;;
+  "image inspect")
+    for missing in ${STUB_MISSING_TAGS:-}; do [[ "$*" == *":$missing" ]] && exit 1; done
+    [[ "$*" == *"--format"* ]] && echo "sha256:0123456789abcdef"
+    exit "${STUB_HAS_IMAGE:-0}" ;;
 esac
 if [ "$1" = "inspect" ]; then echo "${STUB_STATE:-running healthy}"; exit 0; fi
+if [ "$1" = "exec" ]; then exit "${STUB_GATE_FAILS:-0}"; fi
+if [ "$1" = "images" ]; then printf '%s\n' latest ${STUB_TAGS:-}; exit 0; fi
 if [ "$1" = "compose" ] && [[ "$*" == *"build"* ]] && [ -n "${STUB_BUILD_FAILS:-}" ]; then exit 1; fi
 exit 0
 """
@@ -50,12 +55,13 @@ exit 0
 def env(tmp_path):
     root = tmp_path / "weather-station"
     (root / "scripts").mkdir(parents=True)
-    for name in ("lib.sh", "deploy_proxy.sh", "deploy_web.sh", "deploy_all.sh"):
+    for name in ("lib.sh", "deploy_proxy.sh", "deploy_web.sh", "deploy_all.sh", "rollback.sh"):
         shutil.copy(REPO / "scripts" / name, root / "scripts" / name)
     for service in ("proxy", "web"):
         (root / service).mkdir()
         (root / service / "Dockerfile").write_text("FROM scratch\n")
     (root / "docker-compose.yml").write_text("services: {}\n")
+    (root / "data").mkdir()
     (root / "config").mkdir()
     (root / "config" / ".env").write_text("BIND_ADDR=127.0.0.1\n")
 
@@ -63,6 +69,7 @@ def env(tmp_path):
     bin_dir.mkdir()
     for name, body in {"docker": DOCKER, "git": GIT}.items():
         (bin_dir / name).write_text(body)
+    (bin_dir / "chown").write_text('#!/bin/bash\necho "chown $*" >> "$STUB_LOG"\n')
     (bin_dir / "id").write_text('#!/bin/bash\necho "${STUB_UID:-0}"\n')
     (bin_dir / "hostname").write_text('#!/bin/bash\necho "${STUB_HOSTNAME:-diskstation}"\n')
     for f in bin_dir.iterdir():
@@ -84,9 +91,9 @@ def env(tmp_path):
     return root, environment, log
 
 
-def run(root, environment, script, **extra):
+def run(root, environment, script, *args, **extra):
     return subprocess.run(
-        ["bash", str(root / "scripts" / script)],
+        ["bash", str(root / "scripts" / script), *args],
         env={**environment, **{k: str(v) for k, v in extra.items()}},
         capture_output=True,
         text=True,
@@ -98,7 +105,7 @@ def calls(log):
     return log.read_text().splitlines()
 
 
-def test_happy_path_pulls_tags_builds_starts_and_waits(env):
+def test_happy_path_pulls_builds_first_then_swaps_and_checks_the_database(env):
     root, environment, log = env
     result = run(root, environment, "deploy_proxy.sh")
     assert result.returncode == 0, result.stderr + result.stdout
@@ -107,15 +114,54 @@ def test_happy_path_pulls_tags_builds_starts_and_waits(env):
         next(i for i, line in enumerate(c) if needle in line)
         for needle in (
             "merge --ff-only",
-            "docker tag weather-station-proxy:latest weather-station-proxy:previous",
             "build proxy",
-            "up -d --no-deps --force-recreate proxy",
-            "inspect --format",
+            "stop proxy",
+            "up -d --no-deps --force-recreate --no-build proxy",
+            "inspect --format {{.State.Status}}",
+            "exec weather-station-proxy python -c",
+            "docker tag weather-station-proxy:abc1234 weather-station-proxy:latest",
         )
     ]
     assert order == sorted(order)
     assert not any("web" in line and "build" in line for line in c)
-    assert "proxy is healthy" in result.stdout
+    assert "proxy is healthy (abc1234)" in result.stdout
+    assert (root / ".deployed" / "proxy.history").read_text().splitlines()[-1] == "abc1234"
+
+
+def test_the_running_container_is_only_stopped_after_the_build_succeeds(env):
+    root, environment, log = env
+    run(root, environment, "deploy_proxy.sh")
+    c = calls(log)
+    assert next(i for i, l in enumerate(c) if "build proxy" in l) < next(i for i, l in enumerate(c) if "stop proxy" in l)
+
+
+def test_the_first_deploy_remembers_the_image_that_was_running(env):
+    root, environment, log = env
+    run(root, environment, "deploy_proxy.sh")
+    history = (root / ".deployed" / "proxy.history").read_text().splitlines()
+    assert history[0].startswith("legacy-") and history[-1] == "abc1234"
+
+
+def test_data_ownership_is_fixed_only_when_it_is_wrong(env):
+    root, environment, log = env
+    (root / "data" / "weather.sqlite3").write_text("x")
+    run(root, environment, "deploy_proxy.sh")
+    assert not any(line.startswith("chown") for line in calls(log))
+    (root / "config" / ".env").write_text("BIND_ADDR=127.0.0.1\nWS_UID=4242\nWS_GID=4243\n")
+    run(root, environment, "deploy_proxy.sh")
+    c = calls(log)
+    assert f"chown -R 4242:4243 {root}/data" in c
+    assert next(i for i, l in enumerate(c) if "stop proxy" in l) < next(i for i, l in enumerate(c) if l.startswith("chown"))
+
+
+def test_a_failing_database_check_counts_as_unhealthy_and_rolls_back(env):
+    root, environment, log = env
+    run(root, environment, "deploy_proxy.sh")  # a first good deploy
+    (root / ".deployed" / "proxy.history").write_text("1111111\n")
+    log.write_text("")
+    result = run(root, environment, "deploy_proxy.sh", STUB_GATE_FAILS=1)
+    assert result.returncode == 1
+    assert "did not become healthy" in result.stdout and "putting the previous proxy image back (1111111)" in result.stdout
 
 
 def test_web_script_deploys_only_the_web_container(env):
@@ -149,6 +195,7 @@ def test_refuses_to_run_when_a_check_fails_and_touches_nothing(env, extra, messa
     assert result.returncode != 0
     assert message in result.stderr
     assert not any(" build " in line or " up " in line or "docker tag" in line for line in calls(log))
+    assert not (root / ".deployed").exists()
     assert not any("merge" in line for line in calls(log))
 
 
@@ -168,12 +215,15 @@ def test_missing_env_file_is_reported(env):
 
 def test_unhealthy_start_rolls_back_to_the_previous_image(env):
     root, environment, log = env
+    (root / ".deployed").mkdir()
+    (root / ".deployed" / "proxy.history").write_text("1111111\n")
     result = run(root, environment, "deploy_proxy.sh", STUB_STATE="running starting")
     assert result.returncode == 1
     c = calls(log)
-    assert "docker tag weather-station-proxy:previous weather-station-proxy:latest" in c
-    assert any("up -d --no-deps --force-recreate --no-build proxy" in line for line in c)
+    assert any(line.startswith("compose") or "up -d --no-deps --force-recreate --no-build proxy" in line for line in c)
+    assert sum("up -d --no-deps --force-recreate --no-build proxy" in line for line in c) == 2  # new, then back
     assert "did not become healthy" in result.stdout
+    assert (root / ".deployed" / "proxy.history").read_text().splitlines() == ["1111111"]  # the bad one is not recorded
 
 
 def test_a_failed_first_deploy_says_there_is_nothing_to_roll_back_to(env):
@@ -181,7 +231,6 @@ def test_a_failed_first_deploy_says_there_is_nothing_to_roll_back_to(env):
     result = run(root, environment, "deploy_proxy.sh", STUB_STATE="exited none", STUB_HAS_IMAGE=1)
     assert result.returncode == 1
     assert "no previous proxy image" in result.stdout
-    assert not any("previous weather-station-proxy:latest" in line for line in calls(log))
 
 
 def test_a_failed_build_leaves_the_running_container_alone(env):
@@ -206,3 +255,56 @@ def test_git_runs_as_the_sudo_user_so_their_deploy_key_is_used(env):
     sudo.chmod(0o755)
     assert run(root, environment, "deploy_proxy.sh", SUDO_USER="greg").returncode == 0
     assert any(line.startswith("sudo -u greg git") for line in calls(log))
+
+
+def history(root, service, *tags):
+    (root / ".deployed").mkdir(exist_ok=True)
+    (root / ".deployed" / f"{service}.history").write_text("".join(f"{t}\n" for t in tags))
+
+
+def test_rollback_without_a_commit_goes_to_the_previous_good_image(env):
+    root, environment, log = env
+    history(root, "proxy", "aaa1111", "bbb2222")
+    history(root, "web", "aaa1111", "bbb2222")
+    result = run(root, environment, "rollback.sh")
+    assert result.returncode == 0, result.stderr + result.stdout
+    c = calls(log)
+    assert "docker tag weather-station-proxy:aaa1111 weather-station-proxy:latest" in c
+    assert "docker tag weather-station-web:aaa1111 weather-station-web:latest" in c
+    assert (root / ".deployed" / "proxy.history").read_text().splitlines() == ["aaa1111", "bbb2222", "aaa1111"]
+    assert not any(" build " in line for line in c)
+    assert not any("git" in line for line in c)  # the clone is left alone
+
+
+def test_rollback_to_a_named_commit_and_only_one_service(env):
+    root, environment, log = env
+    history(root, "web", "aaa1111", "bbb2222", "ccc3333")
+    result = run(root, environment, "rollback.sh", "aaa1111", "--only", "web")
+    assert result.returncode == 0, result.stderr + result.stdout
+    c = calls(log)
+    assert "docker tag weather-station-web:aaa1111 weather-station-web:latest" in c
+    assert not any("proxy" in line and "up -d" in line for line in c)
+
+
+def test_rollback_to_an_image_that_is_gone_is_refused_and_touches_nothing(env):
+    root, environment, log = env
+    history(root, "proxy", "aaa1111", "bbb2222")
+    result = run(root, environment, "rollback.sh", STUB_MISSING_TAGS="aaa1111")
+    assert result.returncode != 0
+    assert not any(" up " in line or "stop" in line for line in calls(log) if "proxy" in line)
+
+
+def test_rollback_with_no_earlier_image_says_so(env):
+    root, environment, log = env
+    history(root, "proxy", "bbb2222")
+    history(root, "web", "bbb2222")
+    result = run(root, environment, "rollback.sh")
+    assert result.returncode != 0 and "no earlier proxy image" in result.stdout
+
+
+def test_only_the_last_five_images_are_kept(env):
+    root, environment, log = env
+    result = run(root, environment, "deploy_proxy.sh", STUB_TAGS="t1 t2 t3 t4 t5 t6 t7")
+    assert result.returncode == 0
+    removed = [line for line in calls(log) if "docker rmi" in line]
+    assert removed == ["docker rmi weather-station-proxy:t6", "docker rmi weather-station-proxy:t7"]

@@ -12,9 +12,13 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
-FROM python:3.13-slim
+# Pinned by digest; Dependabot proposes updates.
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
+ARG GIT_SHA=dev
 ENV PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    WS_BUILD=$GIT_SHA \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/common:/app/web
 
@@ -25,5 +29,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY common/ common/
 COPY web/ web/
 
+# docker-compose.yml sets the real user (WS_UID:WS_GID) so it can write the mounted data folder.
+USER 1000:1000
 EXPOSE 8091
 CMD ["python", "-m", "webapp"]
