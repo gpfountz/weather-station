@@ -21,6 +21,6 @@ REPO = Path(__file__).resolve().parent.parent
 
 def test_every_source_file_has_the_license_header():
     result = subprocess.run(
-        [sys.executable, str(REPO / "scripts" / "check_headers.py")], capture_output=True, text=True
+        [sys.executable, str(REPO / "scripts" / "check_headers.py")], capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stdout

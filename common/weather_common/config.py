@@ -81,6 +81,7 @@ class Config:
     # Web page.
     web_host: str = "0.0.0.0"
     web_port: int = 8091
+    # Leave the local-only stations (see local_only_stations) out of the station picker.
     hide_test_station: bool = False
     # One history response holds at most this many points; finer resolutions are coarsened to fit.
     max_history_points: int = 20000

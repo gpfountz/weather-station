@@ -207,7 +207,7 @@ class Receiver:
                     try:
                         conn.close()
                     except Exception:
-                        pass
+                        log.debug("closing the failed database connection also failed", exc_info=True)
                 conn = None
         return conn
 
@@ -241,7 +241,7 @@ class Receiver:
                     try:
                         conn.close()
                     except Exception:
-                        pass
+                        log.debug("closing the failed database connection also failed", exc_info=True)
                 conn = None
                 if not is_transient(exc):
                     # Retrying cannot help, and the database itself is fine, so health is untouched.

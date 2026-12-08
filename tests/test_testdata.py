@@ -12,6 +12,7 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
+import itertools
 import sqlite3
 from datetime import date
 
@@ -43,7 +44,7 @@ def test_generates_one_reading_a_minute_with_hourly_summaries(conn):
 
 def test_daily_rain_counter_resets_and_matches_deltas(conn):
     rows = conn.execute("SELECT ts, dailyrainin, rain_delta_in FROM readings ORDER BY ts").fetchall()
-    resets = sum(1 for a, b in zip(rows, rows[1:]) if b["dailyrainin"] < a["dailyrainin"] - 0.001)
+    resets = sum(1 for a, b in itertools.pairwise(rows) if b["dailyrainin"] < a["dailyrainin"] - 0.001)
     assert 1 <= resets <= 20  # at local midnight, after a day with rain
     wet = [r for r in rows if r["rain_delta_in"] > 0]
     assert wet, "twenty days should include rain"

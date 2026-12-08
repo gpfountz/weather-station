@@ -26,20 +26,22 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
+          python-version: "3.15"
           cache: pip
           cache-dependency-path: requirements-dev.txt
       - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: mypy
       - run: python -m pytest -q
 
   # Builds both images and runs them, which the unit tests cannot do. Nothing is pushed.
   images:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Prepare config and data folders
         run: |
           mkdir -p config data
@@ -52,6 +54,10 @@ jobs:
       - name: Send a test upload through the receiver
         run: |
           curl -fsS "http://127.0.0.1:8090/weatherstation/updateweatherstation.php?ID=TEST&PASSWORD=x&tempf=50&dateutc=now" | grep -qx success
+          # A real (non-local) station gets stored, registered and shown by /health.
+          curl -fsS "http://127.0.0.1:8090/weatherstation/updateweatherstation.php?ID=KCI1&PASSWORD=x&tempf=50&dateutc=now" | grep -qx success
+          sleep 3
+          curl -sS http://127.0.0.1:8090/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "KCI1" in d["stations"] and d["db"]["ok"], d'
           curl -fsS http://127.0.0.1:8090/health-proxy
           curl -fsS http://127.0.0.1:8091/health-web
       - name: Container logs

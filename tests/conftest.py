@@ -43,7 +43,7 @@ class FakeWu:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802
+            def do_GET(self):
                 with outer._lock:
                     outer.requests.append(self.path)
                     failing = outer.mode == "fail" or outer.fail_first > 0

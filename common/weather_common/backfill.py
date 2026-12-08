@@ -38,7 +38,9 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import db
@@ -180,7 +182,7 @@ def run(
     """Load days from `newest` back to `oldest`. Returns a summary; see its 'stopped'."""
     done = db.backfill_days(conn, station, SOURCE)
     cutoff = db.first_live_ts(conn, station)
-    summary = {"requests": 0, "loaded": 0, "empty": 0, "skipped": 0, "readings": 0, "failed": [], "stopped": "finished"}
+    summary: dict[str, Any] = {"requests": 0, "loaded": 0, "empty": 0, "skipped": 0, "readings": 0, "failed": [], "stopped": "finished"}
     empty_run, waits, day = 0, 0, newest
     while day >= oldest:
         key = day.isoformat()
