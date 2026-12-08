@@ -63,7 +63,8 @@ def list_stations(conn: sqlite3.Connection, local_only: Collection[str] = (), hi
     return out
 
 
-def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None) -> dict | None:
+def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None,
+            max_points: int | None = None) -> dict | None:
     now = time.time() if now is None else now
     row = conn.execute("SELECT * FROM readings WHERE station_id = ? ORDER BY ts DESC LIMIT 1", (station,)).fetchone()
     if row is None:
@@ -118,39 +119,29 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
         "rain_daily": row["dailyrainin"],
-        **{f"rain_{name}": total for name, total in rain_totals(conn, station, zone, ts).items()},
+        **{f"rain_{name}": total for name, total in rain_totals(conn, station, zone, now, max_points).items()},
         "rain_total": row["totalrainin"],
         "uv": row["uv"],
         "solar": row["solarradiation"],
     }
 
 
-def rain_period_starts(ts: float, zone: ZoneInfo) -> dict[str, int]:
-    """Local midnight starting this calendar week (Sunday, as on the console), month and year."""
-    today = datetime.fromtimestamp(ts, zone).date()
-    starts = {
-        "weekly": today - timedelta(days=(today.weekday() + 1) % 7),
-        "monthly": today.replace(day=1),
-        "yearly": today.replace(month=1, day=1),
-    }
-    return {name: int(datetime.combine(d, dtime.min, tzinfo=zone).timestamp()) for name, d in starts.items()}
+RAIN_TOTAL_RANGES = {"weekly": "7d", "monthly": "30d", "yearly": "1y"}
 
 
-def rain_totals(conn: sqlite3.Connection, station: str, zone: ZoneInfo, ts: float) -> dict[str, float | None]:
-    """Rain that fell this calendar week, month and year (local time), up to `ts`.
+def rain_totals(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float,
+                max_points: int | None = None) -> dict[str, float | None]:
+    """Rain in the last 7, 30 and 365 days: the same figures as the end of the cumulative
+    line on the History view's 7d, 30d and 1y rain charts, built by the same query.
 
-    Summed from the stored history (live and backfilled readings alike), so the figures
-    do not depend on the console's own counters, which only start counting when the
-    console is set up and can be reset or set by hand. None when the period has no data.
+    Summed from the stored history (live and backfilled readings alike) rather than the
+    console's weekly, monthly and yearly counters. None when the range has no rain data.
     """
     out = {}
-    for name, start in rain_period_starts(ts, zone).items():
-        row = conn.execute(
-            "SELECT SUM(rain_in) AS rain, COUNT(*) AS hours FROM hourly "
-            "WHERE station_id = ? AND hour_start >= ? AND hour_start <= ?",
-            (station, start, ts),
-        ).fetchone()
-        out[name] = round(row["rain"], 2) if row["hours"] else None
+    for name, range_name in RAIN_TOTAL_RANGES.items():
+        first, last = resolve_range(conn, station, range_name, None, None, zone, now)
+        rain = [v for v in history(conn, station, first, last, zone, None, max_points)["series"]["rain"] if v is not None]
+        out[name] = round(sum(rain), 2) if rain else None
     return out
 
 

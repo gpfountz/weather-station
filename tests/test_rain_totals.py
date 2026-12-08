@@ -12,7 +12,7 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""Week, month and year rain on the Now page come from stored history, by calendar period."""
+"""Week, month and year rain on the Now page match the History view's 7d, 30d and 1y rain."""
 
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -50,40 +50,42 @@ def rain_on(conn, day: str, inches: float, hour: str = "12:00") -> None:
     put(conn, at(f"{day}T{hour}"), inches)
 
 
-def test_period_starts_are_local_calendar_periods():
-    starts = queries.rain_period_starts(at("2026-12-08T15:00"), NY)  # a Tuesday
-    assert starts == {"weekly": at("2026-12-06T00:00"), "monthly": at("2026-12-01T00:00"),
-                      "yearly": at("2026-01-01T00:00")}
-    assert queries.rain_period_starts(at("2026-12-06T00:00"), NY)["weekly"] == at("2026-12-06T00:00")  # Sunday
-    assert queries.rain_period_starts(at("2026-12-05T23:59"), NY)["weekly"] == at("2026-11-29T00:00")  # Saturday
-    assert queries.rain_period_starts(at("2026-07-15T12:00"), NY)["yearly"] == at("2026-01-01T00:00")  # summer time
+NOW = at("2026-12-08T15:00")
 
 
-def test_totals_sum_stored_rain_by_calendar_period(conn):
-    rain_on(conn, "2025-12-31", 0.70)          # last year: not counted
+def history_total(conn, range_name: str, max_points=None) -> float:
+    first, last = queries.resolve_range(conn, "K1", range_name, None, None, NY, NOW)
+    rain = queries.history(conn, "K1", first, last, NY, None, max_points)["series"]["rain"]
+    return round(sum(v for v in rain if v is not None), 2)
+
+
+@pytest.fixture
+def wet(conn):
+    rain_on(conn, "2025-12-01", 0.70)          # over a year ago: not counted
     rain_on(conn, "2026-01-05", 0.50)          # year
-    rain_on(conn, "2026-11-30", 0.30)          # year
-    rain_on(conn, "2026-12-02", 0.20)          # month, year
-    rain_on(conn, "2026-12-05", 0.40, "23:30")  # Saturday night: month, year, not this week
-    rain_on(conn, "2026-12-06", 0.10, "00:30")  # Sunday just after midnight: week
+    rain_on(conn, "2026-11-05", 0.30)          # year (more than 30 days back)
+    rain_on(conn, "2026-11-20", 0.20)          # month, year
+    rain_on(conn, "2026-12-01", 0.40, "14:30")  # month, year (just over 7 days back)
+    rain_on(conn, "2026-12-01", 0.10, "15:30")  # inside the last 7 days: week too
     rain_on(conn, "2026-12-08", 0.25, "09:00")  # today
-    now = at("2026-12-08T15:00")
-    put(conn, now, 0.25)
+    put(conn, NOW, 0.25)
+    return conn
 
-    assert queries.rain_totals(conn, "K1", NY, now) == {"weekly": 0.35, "monthly": 0.95, "yearly": 1.75}
 
-    c = queries.current(conn, "K1", NY, now=now)
+def test_totals_are_rolling_7_30_365_days_and_ignore_console_counters(wet):
+    assert queries.rain_totals(wet, "K1", NY, NOW) == {"weekly": 0.35, "monthly": 0.95, "yearly": 1.75}
+    c = queries.current(wet, "K1", NY, now=NOW)
     assert (c["rain_daily"], c["rain_weekly"], c["rain_monthly"], c["rain_yearly"]) == (0.25, 0.35, 0.95, 1.75)
 
 
-def test_rain_after_the_reading_shown_is_not_counted(conn):
-    rain_on(conn, "2026-12-08", 0.25, "09:00")
-    assert queries.rain_totals(conn, "K1", NY, at("2026-12-08T08:00"))["weekly"] == 0.0
+@pytest.mark.parametrize("max_points", [None, 500])
+def test_totals_match_the_history_view(wet, max_points):
+    totals = queries.rain_totals(wet, "K1", NY, NOW, max_points)
+    for name, range_name in queries.RAIN_TOTAL_RANGES.items():
+        assert totals[name] == history_total(wet, range_name, max_points), name
 
 
-def test_no_data_in_the_period_is_none_not_zero(conn):
+def test_no_rain_data_in_the_range_is_none_not_zero(conn):
     rain_on(conn, "2025-06-01", 0.5)
-    assert queries.rain_totals(conn, "K1", NY, at("2026-12-08T15:00")) == {
-        "weekly": None, "monthly": None, "yearly": None}
-    assert queries.rain_totals(conn, "OTHER", NY, at("2025-06-01T15:00")) == {
-        "weekly": None, "monthly": None, "yearly": None}
+    assert queries.rain_totals(conn, "K1", NY, NOW) == {"weekly": None, "monthly": None, "yearly": None}
+    assert queries.rain_totals(conn, "OTHER", NY, NOW) == {"weekly": None, "monthly": None, "yearly": None}

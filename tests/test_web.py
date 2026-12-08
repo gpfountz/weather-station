@@ -261,3 +261,10 @@ def test_the_minute_csv_matches_the_readings(client):
     times = [row[1] for row in rows[1:]]
     assert times == sorted(times) and len(set(times)) == len(times)
     assert "-minute-" in r.headers["content-disposition"]
+
+
+def test_now_rain_totals_match_history_rain_charts(client):
+    c = client.get("/api/current").json()
+    for key, range_name in (("rain_weekly", "7d"), ("rain_monthly", "30d"), ("rain_yearly", "1y")):
+        rain = client.get(f"/api/history?range={range_name}").json()["series"]["rain"]
+        assert c[key] == round(sum(v for v in rain if v is not None), 2), key
