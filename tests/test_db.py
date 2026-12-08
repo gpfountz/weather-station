@@ -257,8 +257,10 @@ def test_a_failed_migration_changes_nothing(tmp_path, monkeypatch):
         conn.execute("DELETE FROM readings")
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(db, "MIGRATIONS", [(2, "test", boom)])
-    monkeypatch.setattr(db, "SCHEMA_VERSION", 2)
+    from weather_common.db import migrations
+
+    monkeypatch.setattr(migrations, "MIGRATIONS", [(2, "test", boom)])
+    monkeypatch.setattr(migrations, "SCHEMA_VERSION", 2)
     with pytest.raises(RuntimeError):
         db.init_db(c)
     assert c.execute("PRAGMA user_version").fetchone()[0] == 1
