@@ -97,7 +97,7 @@ class Receiver:
 
         conn = db.connect(cfg.db_path)
         try:
-            db.init_db(conn)
+            db.init_db(conn, cfg.backup_dir)
             self.state.seed_last_upload(db.last_seen_map(conn))
             self.state.seed_snapshot(db.newest_snapshot_time(cfg.backup_dir))
             pending = db.pending_wu(conn)

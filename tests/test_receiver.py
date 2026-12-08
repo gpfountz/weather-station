@@ -28,6 +28,11 @@ def upload(client, query=SAMPLE_QUERY):
     return client.get(f"{UPLOAD_PATH}?{query}")
 
 
+def minutes_ago(n):
+    """A dateutc n minutes in the past, so readings sent in one burst do not share a timestamp."""
+    return time.strftime("%Y-%m-%d+%H:%M:%S", time.gmtime(time.time() - 60 * n))
+
+
 def readings(cfg):
     conn = db.connect(cfg.db_path, read_only=True)
     try:
@@ -82,7 +87,7 @@ def test_the_password_never_reaches_the_logs(cfg, wu, caplog):
 def test_uploads_are_stored_and_forwarded_in_order(cfg, wu):
     with TestClient(create_app(cfg)) as client:
         for i in range(8):
-            upload(client, f"ID=KTEST1&tempf={40 + i}&dateutc=now")
+            upload(client, f"ID=KTEST1&tempf={40 + i}&dateutc={minutes_ago(8 - i)}")
         assert wait_for(lambda: len(readings(cfg)) == 8 and len(wu.requests) == 8)
     assert [r["tempf"] for r in readings(cfg)] == [40 + i for i in range(8)]
     assert [q.split("tempf=")[1].split("&")[0] for q in wu.requests] == [str(40 + i) for i in range(8)]
@@ -109,7 +114,7 @@ def test_a_wrong_body_counts_as_a_failure(cfg, wu):
 def test_a_forward_is_dropped_after_the_window_and_the_proxy_recovers(cfg, wu):
     wu.mode = "fail"
     with TestClient(create_app(cfg)) as client:
-        upload(client, "ID=KTEST1&tempf=1&dateutc=now")
+        upload(client, f"ID=KTEST1&tempf=1&dateutc={minutes_ago(2)}")
         assert client.get("/health/proxy/KTEST1").status_code == 200  # not failing until the window is used up
         assert wait_for(lambda: client.get("/health/proxy/KTEST1").status_code == 503)
         body = client.get("/health/proxy/KTEST1").text
@@ -118,7 +123,7 @@ def test_a_forward_is_dropped_after_the_window_and_the_proxy_recovers(cfg, wu):
         assert client.get("/health").status_code == 503
 
         wu.mode = "ok"
-        upload(client, "ID=KTEST1&tempf=2&dateutc=now")
+        upload(client, f"ID=KTEST1&tempf=2&dateutc={minutes_ago(1)}")
         assert wait_for(lambda: client.get("/health/proxy/KTEST1").status_code == 200)
         assert client.get("/health").status_code == 200
     assert len(readings(cfg)) == 2  # both are stored even though one was never forwarded

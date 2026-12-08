@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging("backfill", cfg.log_dir)  # data/logs/backfill.log, since a detached run has no terminal
     zone = ZoneInfo(cfg.timezone)
     conn = db.connect(cfg.db_path)
-    db.init_db(conn)
+    db.init_db(conn, cfg.backup_dir)
     station = _resolve_station(conn, args.station, cfg.local_only_stations)
 
     if args.command == "status":
