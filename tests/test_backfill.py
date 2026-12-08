@@ -241,3 +241,18 @@ def test_http_client_handles_each_reply(api, mode, status):
 def test_key_is_masked_when_the_url_is_shown():
     client = backfill.WuClient("sekrit")
     assert "sekrit" not in client.url(STATION, date(2025, 6, 1), mask=True)
+
+
+def test_a_second_backfill_run_is_refused_while_one_is_running(tmp_path, monkeypatch):
+    import fcntl
+
+    from weather_common import backfill
+
+    cfg = tmp_path / "config.toml"
+    cfg.write_text(f'data_dir = "{tmp_path}"\n')
+    monkeypatch.setenv("WU_API_KEY", "k")
+    holder = open(tmp_path / "backfill.lock", "w")
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    with pytest.raises(SystemExit, match="another backfill is already running"):
+        backfill.main(["--config", str(cfg), "run", "--station", "K1"])
+    holder.close()

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 import uvicorn
 
@@ -29,7 +30,7 @@ from .app import create_app
 def main() -> None:
     cfg = load_config()
     setup_logging("receiver", cfg.log_dir)
-    logging.getLogger(__name__).info("starting receiver")
+    logging.getLogger(__name__).info("starting receiver (build %s)", os.environ.get("WS_BUILD", "unknown"))
     # access_log is off on purpose: the request line contains the station password.
     uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, access_log=False, log_config=None)
 

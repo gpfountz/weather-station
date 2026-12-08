@@ -81,6 +81,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/health-web")
     def health_web() -> PlainTextResponse:
+        """Healthy only when the database can be opened read-only and read."""
+        conn = open_db()
+        try:
+            conn.execute("SELECT id FROM stations LIMIT 1").fetchall()
+        except sqlite3.Error as exc:
+            log.warning("health check: database not readable: %s", exc)
+            raise HTTPException(503, "database not readable") from exc
+        finally:
+            conn.close()
         return PlainTextResponse("ok\n")
 
     @app.get("/api/config")

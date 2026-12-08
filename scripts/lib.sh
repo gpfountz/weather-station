@@ -14,15 +14,19 @@
 
 # Shared steps for deploy_proxy.sh, deploy_web.sh and deploy_all.sh. Source it; do not run it.
 #
-# Each deploy: check this is the DiskStation, pull main, tag the running image as
-# "previous", build, recreate the container, wait for it to report healthy, and put
-# the previous image back if it does not.
+# Each deploy: check this is the DiskStation, pull main, build the image tagged with the
+# short commit (the running container is untouched while it builds), then swap: stop the old
+# container, fix data/ ownership if needed, start the new one, and wait for it to be healthy.
+# If it is not, the previously deployed image is put back. Images are kept for the last
+# KEEP_IMAGES deploys, and .deployed/<service>.history lists the good ones, newest last.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXPECTED_HOSTNAME="diskstation"
 SYNOINFO="${WS_SYNOINFO:-/etc/synoinfo.conf}"
 HEALTH_TIMEOUT="${WS_HEALTH_TIMEOUT:-90}"
 POLL_SECONDS="${WS_POLL_SECONDS:-3}"
+KEEP_IMAGES=5
+STATE_DIR="$ROOT/.deployed"
 
 log() { printf '[deploy] %s\n' "$*"; }
 die() { printf '[deploy] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -73,6 +77,71 @@ compose() {
   fi
 }
 
+# The user the containers run as. config/.env may set WS_UID / WS_GID; otherwise it is the
+# user who ran sudo (who owns the clone), otherwise the owner of data/.
+resolve_container_user() {
+  local env_file="$ROOT/config/.env" uid gid
+  uid="$(grep -E '^WS_UID=' "$env_file" 2>/dev/null | tail -1 | cut -d= -f2 || true)"
+  gid="$(grep -E '^WS_GID=' "$env_file" 2>/dev/null | tail -1 | cut -d= -f2 || true)"
+  if [ -z "$uid" ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    uid="$(id -u "$SUDO_USER")"
+    gid="$(id -g "$SUDO_USER")"
+  fi
+  [ -n "$uid" ] || uid="$(stat -c %u "$ROOT/data")"
+  [ -n "$gid" ] || gid="$(stat -c %g "$ROOT/data")"
+  [ "$uid" != "0" ] || log "warning: the containers would run as root; set WS_UID and WS_GID in config/.env"
+  export WS_UID="$uid" WS_GID="$gid"
+}
+
+# Give data/ to the container user. Normally a no-op; the first deploy after the containers
+# stopped running as root changes the files the old root container left behind.
+ensure_data_owner() {
+  if [ -n "$(find "$ROOT/data" ! -uid "$WS_UID" 2>/dev/null | head -n 1 || true)" ]; then
+    log "giving data/ to $WS_UID:$WS_GID (one time)"
+    chown -R "$WS_UID:$WS_GID" "$ROOT/data" || return 1
+  fi
+}
+
+build_tag() {
+  run_git rev-parse --short HEAD
+}
+
+history_file() { printf '%s/%s.history' "$STATE_DIR" "$1"; }
+current_tag() { tail -n 1 "$(history_file "$1")" 2>/dev/null || true; }
+previous_tag() {  # the newest good tag that is not the current one and still has an image
+  local service="$1" current tag
+  current="$(current_tag "$service")"
+  while read -r tag; do
+    [ -n "$tag" ] && [ "$tag" != "$current" ] && docker image inspect "weather-station-$service:$tag" >/dev/null 2>&1 \
+      && { printf '%s\n' "$tag"; return 0; }
+  done < <(awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$(history_file "$service")" 2>/dev/null || true)
+  return 1
+}
+
+# The first run after this scheme was introduced: remember the image that is running.
+seed_history() {
+  local service="$1" image="weather-station-$1" id
+  mkdir -p "$STATE_DIR"
+  [ -s "$(history_file "$service")" ] && return 0
+  if docker image inspect "$image:latest" >/dev/null 2>&1; then
+    id="$(docker image inspect --format '{{.Id}}' "$image:latest" | sed 's/^sha256://' | cut -c1-12)"
+    docker tag "$image:latest" "$image:legacy-$id" || return 1
+    printf 'legacy-%s\n' "$id" >> "$(history_file "$service")"
+  fi
+}
+
+prune_images() {
+  local service="$1" image="weather-station-$1" current tag kept=0
+  current="$(current_tag "$service")"
+  while read -r tag; do
+    case "$tag" in latest|"<none>"|"") continue ;; esac
+    kept=$((kept + 1))
+    if [ "$kept" -gt "$KEEP_IMAGES" ] && [ "$tag" != "$current" ]; then
+      docker rmi "$image:$tag" >/dev/null 2>&1 || true
+    fi
+  done < <(docker images --format '{{.Tag}}' "$image")
+}
+
 wait_healthy() {
   local container="$1" deadline=$((SECONDS + HEALTH_TIMEOUT)) status
   while [ "$SECONDS" -lt "$deadline" ]; do
@@ -86,42 +155,91 @@ wait_healthy() {
   return 1
 }
 
+# Beyond "the process answers": the receiver must also report its database healthy. (The web
+# container's own health check already reads the database.)
+wait_ready() {
+  local service="$1" container="weather-station-$1"
+  wait_healthy "$container" || return 1
+  [ "$service" = "proxy" ] || return 0
+  docker exec "$container" python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/health/db', timeout=4)" >/dev/null 2>&1
+}
+
+# swap_service proxy|web <tag>: the only step that stops anything, so the only downtime.
+swap_service() {
+  local service="$1" tag="$2"
+  compose stop "$service" || true
+  ensure_data_owner || return 1
+  WS_TAG="$tag" compose up -d --no-deps --force-recreate --no-build "$service"
+}
+
+# finish_good_deploy proxy <tag>: record it as the running version and tidy old images.
+finish_good_deploy() {
+  local service="$1" tag="$2"
+  docker tag "weather-station-$service:$tag" "weather-station-$service:latest" || true
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$tag" >> "$(history_file "$service")"
+  prune_images "$service"
+}
+
 # deploy_service proxy|web
 deploy_service() {
-  local service="$1" image="weather-station-$1" container="weather-station-$1" had_previous=0
+  local service="$1" container="weather-station-$1" tag previous
   [ -f "$ROOT/$service/Dockerfile" ] || die "$ROOT/$service/Dockerfile not found"
   cd "$ROOT"
-
+  tag="$(build_tag)"
+  resolve_container_user
   # Every step is checked by hand: deploy_all.sh calls this inside "||", where set -e is off.
-  if docker image inspect "$image:latest" >/dev/null 2>&1; then
-    docker tag "$image:latest" "$image:previous" || return 1
-    had_previous=1
-  fi
+  seed_history "$service" || return 1
+  previous="$(current_tag "$service")"
 
-  log "building $service"
-  compose build "$service" || { log "the $service build failed; the running container was not touched"; return 1; }
+  log "building $service ($tag); the running container is untouched meanwhile"
+  WS_TAG="$tag" compose build "$service" || { log "the $service build failed; the running container was not touched"; return 1; }
 
-  log "starting $service"
-  compose up -d --no-deps --force-recreate "$service" || { log "could not start $service"; return 1; }
-
-  if wait_healthy "$container"; then
-    log "$service is healthy"
+  log "swapping $service"
+  if swap_service "$service" "$tag" && wait_ready "$service"; then
+    finish_good_deploy "$service" "$tag"
+    log "$service is healthy ($tag)"
     return 0
   fi
 
   log "$service did not become healthy; last log lines:"
   docker logs --tail 30 "$container" 2>&1 | sed 's/^/    /' || true
-  if [ "$had_previous" -eq 1 ]; then
-    log "putting the previous $service image back"
-    docker tag "$image:previous" "$image:latest"
-    compose up -d --no-deps --force-recreate --no-build "$service"
-    if wait_healthy "$container"; then
-      log "rolled back: $service is running the previous image"
+  if [ -n "$previous" ] && docker image inspect "weather-station-$service:$previous" >/dev/null 2>&1; then
+    log "putting the previous $service image back ($previous)"
+    if swap_service "$service" "$previous" && wait_ready "$service"; then
+      docker tag "weather-station-$service:$previous" "weather-station-$service:latest" || true
+      log "rolled back: $service is running $previous"
     else
       log "the previous $service image is not healthy either; check 'docker logs $container'"
     fi
   else
     log "there was no previous $service image to go back to"
+  fi
+  return 1
+}
+
+# rollback_service proxy|web [tag]: no tag means the previous good deploy.
+rollback_service() {
+  local service="$1" target="${2:-}" current
+  cd "$ROOT"
+  resolve_container_user
+  current="$(current_tag "$service")"
+  if [ -z "$target" ]; then
+    target="$(previous_tag "$service")" || { log "no earlier $service image to go back to"; return 1; }
+  fi
+  docker image inspect "weather-station-$service:$target" >/dev/null 2>&1 \
+    || { log "no $service image tagged '$target' (kept: $(docker images --format '{{.Tag}}' "weather-station-$service" | grep -v '^latest$' | tr '\n' ' '))"; return 1; }
+  log "rolling $service back from ${current:-unknown} to $target"
+  if swap_service "$service" "$target" && wait_ready "$service"; then
+    finish_good_deploy "$service" "$target"
+    log "$service is running $target"
+    return 0
+  fi
+  log "$service did not become healthy on $target"
+  if [ -n "$current" ] && [ "$current" != "$target" ] && swap_service "$service" "$current" && wait_ready "$service"; then
+    log "put $current back; $service is running it again"
+  else
+    log "check 'docker logs weather-station-$service'"
   fi
   return 1
 }

@@ -15,6 +15,9 @@
 # Both images are built from the repository root, so they share common/.
 # Run through scripts/deploy_proxy.sh, deploy_web.sh or deploy_all.sh on the DiskStation.
 # BIND_ADDR (the DiskStation's IoT-network address) comes from config/.env.
+# WS_UID / WS_GID: the user the containers run as, which must own data/. The deploy scripts set
+# them (from config/.env, else the user who ran sudo) and fix data/'s ownership when needed.
+# WS_TAG: the image tag, the short git commit set by the deploy scripts.
 name: weather-station
 
 services:
@@ -22,9 +25,19 @@ services:
     build:
       context: .
       dockerfile: proxy/Dockerfile
-    image: weather-station-proxy:latest
+      args:
+        GIT_SHA: ${WS_TAG:-dev}
+    image: weather-station-proxy:${WS_TAG:-latest}
     container_name: weather-station-proxy
     restart: unless-stopped
+    user: "${WS_UID:-1000}:${WS_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${BIND_ADDR:?set BIND_ADDR in config/.env}:8090:8090"
     env_file:
@@ -53,9 +66,19 @@ services:
     build:
       context: .
       dockerfile: web/Dockerfile
-    image: weather-station-web:latest
+      args:
+        GIT_SHA: ${WS_TAG:-dev}
+    image: weather-station-web:${WS_TAG:-latest}
     container_name: weather-station-web
     restart: unless-stopped
+    user: "${WS_UID:-1000}:${WS_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${BIND_ADDR:?set BIND_ADDR in config/.env}:8091:8091"
     env_file:

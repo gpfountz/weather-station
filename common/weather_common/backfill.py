@@ -28,6 +28,7 @@ overwrites what the receiver stored. The key comes from WU_API_KEY in config/.en
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import logging
 import os
@@ -302,6 +303,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"usable readings: {len(rows)}; first mapped: {rows[0] if rows else None}")
         return 0
 
+    lock = open(cfg.data_dir / "backfill.lock", "w")  # held until this process exits
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit("another backfill is already running (data/backfill.lock is held)") from None
+
     today = datetime.now(zone).date()
     oldest = date.fromisoformat(args.since) if args.since else today - timedelta(days=round(args.years * 365.25))
     if args.retry_empty:
@@ -309,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
             conn.execute("DELETE FROM backfill_days WHERE station_id = ? AND source = ? AND status = 'empty'", (station, SOURCE))
     log.info("backfill starting for %s, back to %s", station, oldest)
     summary = run(conn, client, station, zone, today - timedelta(days=1), oldest, args.delay, args.max_requests)
-    log.info("backfill finished: %s", json.dumps(summary))
+    log.info("backfill finished (%s): %s", "complete" if summary["stopped"] == "finished" else "stopped early", json.dumps(summary))
     print(json.dumps(summary, indent=1))
     return 0 if summary["stopped"] == "finished" else 2
 
