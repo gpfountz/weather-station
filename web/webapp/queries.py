@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Collection
@@ -403,6 +404,34 @@ def daily_summaries(conn, station, zone, first: int = 0, last: int | None = None
             "readings": sum(r["n"] for r in group),
         })
     return out
+
+
+class DailyCache:
+    """Daily summaries with the finished days kept in memory.
+
+    Past days only change when older data is loaded (a backfill re-run, a dedupe), so they are
+    rebuilt only when the local date moves on or the count of hourly rows or readings before
+    today changes. That check is one indexed query. Today, at most 24 hourly rows, is always
+    computed fresh.
+    """
+
+    def __init__(self, zone: ZoneInfo):
+        self.zone = zone
+        self._past: dict[str, tuple[tuple, list[dict]]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, conn: sqlite3.Connection, station: str, now: float | None = None) -> list[dict]:
+        today = local_day_start(time.time() if now is None else now, self.zone)
+        with self._lock:  # two first loads at once compute the past days only once
+            count, readings = conn.execute(
+                "SELECT COUNT(*), TOTAL(n) FROM hourly WHERE station_id = ? AND hour_start < ?", (station, today)
+            ).fetchone()
+            mark = (today, count, readings)
+            held = self._past.get(station)
+            if held is None or held[0] != mark:
+                held = (mark, daily_summaries(conn, station, self.zone, last=today))
+                self._past[station] = held
+        return held[1] + daily_summaries(conn, station, self.zone, first=today)
 
 
 def _best(days: list[dict], key: str, at: str | None, largest: bool) -> dict | None:

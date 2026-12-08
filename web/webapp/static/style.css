@@ -117,3 +117,15 @@ dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-nume
 .gauge .g-labels { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-size: .78rem; color: var(--muted); }
 .gauge .g-labels span:nth-child(2) { flex: 1; text-align: center; min-width: 0; }
 .tile-wind .gauge { margin-top: 12px; }
+
+/* Loading message shown in place of a view's content while its first data is on the way. */
+.loading { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 40px 20px;
+  display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.loading .sub { max-width: 32em; }
+.loading-title { margin: 8px 0 0; font-weight: 600; font-size: 1.05rem; }
+.spinner { width: 36px; height: 36px; border-radius: 50%; border: 4px solid var(--line); border-top-color: var(--accent);
+  animation: spin .9s linear infinite; }
+.loading.failed .spinner { display: none; }
+.loading.failed .loading-title { color: var(--warn); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }

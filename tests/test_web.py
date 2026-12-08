@@ -268,3 +268,33 @@ def test_now_rain_totals_match_history_rain_charts(client):
     for key, range_name in (("rain_weekly", "7d"), ("rain_monthly", "30d"), ("rain_yearly", "1y")):
         rain = client.get(f"/api/history?range={range_name}").json()["series"]["rain"]
         assert c[key] == round(sum(v for v in rain if v is not None), 2), key
+
+
+def test_daily_cache_keeps_past_days_and_notices_new_old_data(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from weather_common.parse import parse_upload
+    from webapp import queries
+
+    zone = ZoneInfo("America/New_York")
+    conn = db.connect(tmp_path / "w.sqlite3")
+    db.init_db(conn)
+    day1 = int(datetime(2026, 5, 1, tzinfo=zone).timestamp())
+    now = day1 + 3 * 86400 + 12 * 3600  # noon on May 4
+    for ts in range(day1, now, 1800):
+        db.ingest_reading(conn, parse_upload("ID=K1&tempf=50", ts), ts)
+    cache = queries.DailyCache(zone)
+    assert cache.get(conn, "K1", now) == queries.daily_summaries(conn, "K1", zone)
+
+    # Past days come from memory: a change the count check cannot see stays hidden...
+    conn.execute("UPDATE hourly SET temp_max = 99 WHERE station_id = 'K1' AND hour_start = ?", (day1 + 3600,))
+    assert cache.get(conn, "K1", now)[0]["high"] == 50
+    # ...but today is always fresh, and an older reading arriving (a backfill) rebuilds the past.
+    ts = day1 + 3600 + 60
+    db.ingest_reading(conn, parse_upload("ID=K1&tempf=70", ts), ts)
+    assert cache.get(conn, "K1", now) == queries.daily_summaries(conn, "K1", zone)
+    assert cache.get(conn, "K1", now)[0]["high"] == 99
+    ts = now - 60
+    db.ingest_reading(conn, parse_upload("ID=K1&tempf=80", ts), ts)
+    assert cache.get(conn, "K1", now)[-1]["high"] == 80

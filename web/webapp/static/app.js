@@ -52,6 +52,38 @@ function showBanner(text) {
   $("banner").textContent = text || "";
 }
 
+// ---------------------------------------------------------------- loading messages
+/* Each view has a "<name>-loading" box and a "<name>-body". While a view's data for the chosen
+   station (and range) is on its way, the box takes the body's place. It only appears when the
+   load takes longer than LOADING_DELAY ms, so quick loads do not flash. */
+const LOADING_DELAY = 250;
+const loadingTimers = {};
+function loadingStart(name) {
+  clearTimeout(loadingTimers[name]);
+  const box = $(`${name}-loading`), title = box.querySelector(".loading-title"), note = box.querySelector(".sub");
+  box.dataset.title ??= title.textContent;
+  box.dataset.note ??= note.textContent;
+  loadingTimers[name] = setTimeout(() => {
+    box.classList.remove("failed");
+    title.textContent = box.dataset.title;
+    note.textContent = box.dataset.note;
+    box.hidden = false;
+    $(`${name}-body`).hidden = true;
+  }, LOADING_DELAY);
+}
+function loadingDone(name, error) {
+  clearTimeout(loadingTimers[name]);
+  const box = $(`${name}-loading`);
+  if (error) {
+    box.classList.add("failed");
+    box.querySelector(".loading-title").textContent = "Could not load this page";
+    const why = error.message.replace(/\.$/, "");
+    box.querySelector(".sub").textContent = `${why.charAt(0).toUpperCase()}${why.slice(1)}. It will try again shortly.`;
+  }
+  box.hidden = !error;
+  $(`${name}-body`).hidden = Boolean(error);
+}
+
 // ---------------------------------------------------------------- current conditions
 function drawCompass(deg) {
   const svg = $("compass");
@@ -193,9 +225,17 @@ function renderCurrent(c) {
 }
 
 async function loadCurrent() {
+  const sid = state.station, first = state.currentFor !== sid;
+  if (first) loadingStart("now");
   try {
-    renderCurrent(await api(`/api/current?${q()}`));
+    const data = await api(`/api/current?${q()}`);
+    if (sid !== state.station) return;
+    state.currentFor = sid;
+    loadingDone("now");
+    renderCurrent(data);
   } catch (e) {
+    if (sid !== state.station) return;
+    if (first) loadingDone("now", e);
     $("updated").textContent = e.message;
   }
 }
@@ -437,14 +477,23 @@ $("custom").addEventListener("submit", (e) => {
 });
 async function loadHistory() {
   if (state.range === "custom" && !state.from) return;
+  const key = q(rangeParams()), first = state.historyKey !== key;
+  if (first) loadingStart("history");
   try {
-    const data = await api(`/api/history?${q(rangeParams())}`);
+    const data = await api(`/api/history?${key}`);
+    if (key !== q(rangeParams())) return;  // the station or range changed while this was loading
     state.history = data;
+    state.historyKey = key;
     state.historyAt = Date.now();
+    state.historyFailed = false;
+    loadingDone("history");
     $("res-note").textContent = `${fmtFull(data.start, "minute")} to ${fmtFull(data.end - 1, "minute")}, ${RES_NAME[data.resolution]}, ${data.t.length.toLocaleString()} points${data.coarsened ? " (coarsened to fit the size limit)" : ""}.`;
     renderCharts();
   } catch (e) {
-    $("res-note").textContent = e.message;
+    if (key !== q(rangeParams())) return;
+    state.historyFailed = true;
+    if (first) loadingDone("history", e);
+    else $("res-note").textContent = e.message;
   }
 }
 
@@ -458,7 +507,24 @@ const RECORD_ROWS = [
 const SCOPES = [["month", "This month"], ["year", "This year"], ["all", "All time"]];
 const dayLabel = (iso) => fmtDate(Date.parse(`${iso}T12:00:00Z`) / 1000, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 async function loadRecords() {
+  const sid = state.station, first = state.recordsFor !== sid;
+  if (first) loadingStart("records");
+  state.recordsBusy = true;
+  try {
+    await showRecords(sid);
+    if (sid !== state.station) return;
+    state.recordsFor = sid;
+    loadingDone("records");
+  } catch (e) {
+    if (sid !== state.station) return;
+    if (first) loadingDone("records", e);
+  } finally {
+    state.recordsBusy = false;
+  }
+}
+async function showRecords(sid) {
   const rec = await api(`/api/records?${q()}`);
+  if (sid !== state.station) return;
   $("records").className = "records";
   $("records").innerHTML = SCOPES.map(([scope, label]) => {
     const r = rec[scope];
@@ -504,7 +570,7 @@ async function refresh() {
   if (!state.station) return;
   if (state.view === "now") await loadCurrent();
   else if (state.view === "history") await Promise.all([loadCurrent(), loadHistory()]);
-  else await Promise.all([loadCurrent(), loadRecords().catch((e) => { $("records").textContent = e.message; })]);
+  else await Promise.all([loadCurrent(), loadRecords()]);
 }
 
 let resizeTimer;
@@ -539,9 +605,12 @@ async function start() {
     if (state.view === "now") loadCurrent();
     else if (state.view === "history") {
       loadCurrent();
-      if (state.range !== "custom" && Date.now() - state.historyAt > 60000) loadHistory();
+      if (state.historyFailed || (state.range !== "custom" && Date.now() - state.historyAt > 60000)) loadHistory();
     }
-    else loadCurrent();
+    else {
+      loadCurrent();
+      if (state.recordsFor !== state.station && !state.recordsBusy) loadRecords();  // retry after a failed load
+    }
   }, 10000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 }
