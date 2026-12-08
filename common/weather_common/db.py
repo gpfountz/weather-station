@@ -226,20 +226,45 @@ def ingest_reading(
     return new_station
 
 
+REBUILD_CHUNK_S = 86400
+
+
 def rebuild_hourly(conn: sqlite3.Connection, station_id: str | None = None) -> int:
-    """Recompute the hourly summaries from the stored readings. Returns readings processed."""
+    """Recompute the hourly summaries from the stored readings. Returns readings processed.
+
+    Works one UTC day at a time, each in its own short transaction, so the receiver's
+    writes are never held up for long. Hourly rows are per UTC hour, so a day is self-contained.
+    """
     where, args = ("WHERE station_id = ?", (station_id,)) if station_id else ("", ())
+    spans = conn.execute(
+        f"SELECT station_id, MIN(ts) AS first, MAX(ts) AS last FROM readings {where} GROUP BY station_id", args
+    ).fetchall()
     count = 0
-    with conn:
-        conn.execute(f"DELETE FROM hourly {where}", args)
-        for row in conn.execute(
-            f"SELECT station_id, ts, rain_delta_in, {', '.join(WEATHER_FIELDS)} "
-            f"FROM readings {where} ORDER BY station_id, ts, id",
-            args,
-        ).fetchall():
-            values = {name: row[name] for name in WEATHER_FIELDS}
-            conn.execute(_HOURLY_UPSERT, hourly_row(row["station_id"], row["ts"], values, row["rain_delta_in"]))
-            count += 1
+    for span in spans:
+        sid = span["station_id"]
+        start = span["first"] - span["first"] % 3600
+        with conn:  # rows outside the readings' span are leftovers
+            conn.execute("DELETE FROM hourly WHERE station_id = ? AND (hour_start < ? OR hour_start > ?)",
+                         (sid, start, span["last"]))
+        while start <= span["last"]:
+            end = start + REBUILD_CHUNK_S
+            with conn:
+                conn.execute("DELETE FROM hourly WHERE station_id = ? AND hour_start >= ? AND hour_start < ?",
+                             (sid, start, end))
+                for row in conn.execute(
+                    f"SELECT station_id, ts, rain_delta_in, {', '.join(WEATHER_FIELDS)} "
+                    "FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? ORDER BY ts, id",
+                    (sid, start, end),
+                ).fetchall():
+                    values = {name: row[name] for name in WEATHER_FIELDS}
+                    conn.execute(_HOURLY_UPSERT, hourly_row(sid, row["ts"], values, row["rain_delta_in"]))
+                    count += 1
+            start = end
+    with conn:  # stations that have no readings at all
+        if station_id:
+            conn.execute("DELETE FROM hourly WHERE station_id = ? AND station_id NOT IN (SELECT station_id FROM readings)", (station_id,))
+        else:
+            conn.execute("DELETE FROM hourly WHERE station_id NOT IN (SELECT DISTINCT station_id FROM readings)")
     return count
 
 
@@ -311,17 +336,28 @@ def clear_old_raw(conn: sqlite3.Connection, now: float, years: float) -> int:
 def snapshot(conn: sqlite3.Connection, backup_dir: Path, stamp: str, keep: int) -> Path:
     """Write a consistent copy of the database using SQLite's backup API, then prune."""
     backup_dir.mkdir(parents=True, exist_ok=True)
+    for leftover in backup_dir.glob("weather-*.sqlite3.partial"):  # from a run that died half way
+        leftover.unlink(missing_ok=True)
     final = backup_dir / f"weather-{stamp}.sqlite3"
     partial = final.with_suffix(".sqlite3.partial")
     target = sqlite3.connect(partial)
     try:
         conn.backup(target)
-    finally:
+    except BaseException:
         target.close()
+        partial.unlink(missing_ok=True)
+        raise
+    target.close()
     partial.replace(final)
     for old in sorted(backup_dir.glob("weather-*.sqlite3"))[:-keep]:
         old.unlink()
     return final
+
+
+def newest_snapshot_time(backup_dir: Path) -> float | None:
+    """Modification time of the newest finished snapshot, or None when there is none."""
+    times = [p.stat().st_mtime for p in backup_dir.glob("weather-*.sqlite3")] if backup_dir.is_dir() else []
+    return max(times, default=None)
 
 
 # ---- Bulk loading and removal (test data, imports) ---------------------------------

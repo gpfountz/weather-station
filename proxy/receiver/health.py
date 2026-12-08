@@ -70,11 +70,32 @@ def db_check(state: HealthState) -> tuple[bool, str]:
     return True, "ok"
 
 
+def snapshot_check(state: HealthState, cfg: Config, now: float | None = None) -> tuple[bool, str]:
+    """Fails when the last snapshot attempt failed, or the newest snapshot is too old.
+    With no snapshot yet, the service gets the same allowance counted from its start."""
+    now = time.time() if now is None else now
+    with state.lock:
+        failure = state.snapshot.failure
+        last = state.snapshot.last_ok_at
+        started = state.snapshot.started_at
+    limit = cfg.snapshot_max_age_h * 3600
+    if failure:
+        return False, f"snapshot failing since {_age_text(now - failure.since)} ago: {failure.reason}"
+    if last is None:
+        if now - started > limit:
+            return False, f"no snapshot has been written in {_age_text(now - started)}"
+        return True, "ok (no snapshot yet)"
+    if now - last > limit:
+        return False, f"newest snapshot is {_age_text(now - last)} old"
+    return True, "ok"
+
+
 def overall(state: HealthState, cfg: Config, now: float | None = None) -> tuple[bool, dict[str, Any]]:
     """Everything at once. Local-only stations are shown but never fail the result."""
     now = time.time() if now is None else now
     db_ok, db_text = db_check(state)
-    ok = db_ok
+    snap_ok, snap_text = snapshot_check(state, cfg, now)
+    ok = db_ok and snap_ok
     stations: dict[str, Any] = {}
     with state.lock:
         known = sorted(state.last_upload)
@@ -98,4 +119,5 @@ def overall(state: HealthState, cfg: Config, now: float | None = None) -> tuple[
         stations[station_id] = entry
         if not local_only and not (console[0] and proxy[0]):
             ok = False
-    return ok, {"status": "ok" if ok else "failing", "db": {"ok": db_ok, "detail": db_text}, "stations": stations}
+    return ok, {"status": "ok" if ok else "failing", "db": {"ok": db_ok, "detail": db_text},
+                "snapshot": {"ok": snap_ok, "detail": snap_text}, "stations": stations}

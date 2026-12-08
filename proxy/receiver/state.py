@@ -41,10 +41,18 @@ class DbState:
 
 
 @dataclass
+class SnapshotState:
+    last_ok_at: float | None = None  # when the newest snapshot was written
+    failure: Failure | None = None
+    started_at: float = field(default_factory=time.time)
+
+
+@dataclass
 class HealthState:
     last_upload: dict[str, float] = field(default_factory=dict)
     proxy: dict[str, ProxyState] = field(default_factory=dict)
     db: DbState = field(default_factory=DbState)
+    snapshot: SnapshotState = field(default_factory=SnapshotState)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def note_upload(self, station_id: str, when: float) -> None:
@@ -55,6 +63,23 @@ class HealthState:
         with self.lock:
             for station_id, ts in seen.items():
                 self.last_upload.setdefault(station_id, float(ts))
+
+    def seed_snapshot(self, newest: float | None) -> None:
+        """Start from the newest snapshot file on disk, so a restart does not forget it."""
+        with self.lock:
+            self.snapshot.last_ok_at = newest
+
+    def snapshot_ok(self) -> None:
+        with self.lock:
+            self.snapshot.last_ok_at = time.time()
+            self.snapshot.failure = None
+
+    def snapshot_fail(self, reason: str) -> None:
+        with self.lock:
+            if self.snapshot.failure is None:
+                self.snapshot.failure = Failure(reason, time.time())
+            else:
+                self.snapshot.failure.reason = reason
 
     def db_ok(self) -> None:
         with self.lock:
