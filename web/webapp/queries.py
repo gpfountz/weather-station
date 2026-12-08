@@ -186,6 +186,18 @@ def pick_resolution(first: int, last: int, requested: str | None = None) -> str:
     return "day"
 
 
+RESOLUTION_ORDER = ("minute", "5min", "hour", "day")
+
+
+def fit_resolution(first: int, last: int, resolution: str, max_points: int) -> str:
+    """The requested resolution, or the next coarser ones until the range has at most
+    `max_points` points ("day" is the coarsest and is always allowed)."""
+    index = RESOLUTION_ORDER.index(resolution)
+    while index < len(RESOLUTION_ORDER) - 1 and (last - first) / STEP_SECONDS[RESOLUTION_ORDER[index]] > max_points:
+        index += 1
+    return RESOLUTION_ORDER[index]
+
+
 def _empty() -> dict[str, list]:
     return {name: [] for name in SERIES}
 
@@ -328,8 +340,9 @@ def _summary_series(conn, station, first, last, resolution, zone) -> tuple[list[
     return times, out
 
 
-def history(conn, station, first, last, zone, resolution: str | None = None) -> dict:
-    res = pick_resolution(first, last, resolution)
+def history(conn, station, first, last, zone, resolution: str | None = None, max_points: int | None = None) -> dict:
+    wanted = pick_resolution(first, last, resolution)
+    res = fit_resolution(first, last, wanted, max_points) if max_points else wanted
     if res == "minute":
         times, series = _minute_series(conn, station, first, last)
     elif res == "5min":
@@ -337,7 +350,7 @@ def history(conn, station, first, last, zone, resolution: str | None = None) -> 
     else:
         times, series = _summary_series(conn, station, first, last, res, zone)
     return {"station": station, "start": first, "end": last, "resolution": res,
-            "step": STEP_SECONDS[res], "t": times, "series": series}
+            "coarsened": res != wanted, "step": STEP_SECONDS[res], "t": times, "series": series}
 
 
 # ---------------------------------------------------------------- daily table and records
@@ -422,7 +435,39 @@ def csv_lines(data: dict, zone: ZoneInfo):
     used = [(k, h) for k, h in CSV_COLUMNS if any(v is not None for v in series[k])]
     yield "time_local,time_utc," + ",".join(h for _, h in used) + "\r\n"
     for i, ts in enumerate(data["t"]):
-        local = datetime.fromtimestamp(ts, zone).isoformat(timespec="seconds")
-        utc = datetime.fromtimestamp(ts, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+        local, utc = _local_text(ts, zone)
         cells = ["" if series[k][i] is None else f"{series[k][i]:g}" for k, _ in used]
+        yield f"{local},{utc}," + ",".join(cells) + "\r\n"
+
+
+def _local_text(ts: int, zone: ZoneInfo) -> tuple[str, str]:
+    local = datetime.fromtimestamp(ts, zone).isoformat(timespec="seconds")
+    utc = datetime.fromtimestamp(ts, ZoneInfo("UTC")).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return local, utc
+
+
+MINUTE_CSV = (
+    ("tempf", "temp_f"), ("dewptf", "dew_point_f"), ("humidity", "humidity_pct"), ("baromin", "pressure_inhg"),
+    ("windspeedmph", "wind_mph"), ("windgustmph", "gust_mph"), ("winddir", "wind_dir_deg"),
+    ("rain_delta_in", "rain_in"), ("solarradiation", "solar_wm2"), ("uv", "uv_index"),
+)
+
+
+def minute_csv_lines(conn: sqlite3.Connection, station: str, first: int, last: int, zone: ZoneInfo):
+    """CSV of the raw readings, written row by row straight from the database cursor."""
+    counts = conn.execute(
+        "SELECT " + ", ".join(f"COUNT({col})" for col, _ in MINUTE_CSV)
+        + " FROM readings WHERE station_id = ? AND ts >= ? AND ts < ?",
+        (station, first, last),
+    ).fetchone()
+    used = [(col, head) for (col, head), n in zip(MINUTE_CSV, counts, strict=True) if n]
+    yield "time_local,time_utc," + ",".join(h for _, h in used) + "\r\n"
+    cols = ", ".join(c for c, _ in used)
+    cursor = conn.execute(
+        f"SELECT ts{', ' + cols if cols else ''} FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? ORDER BY ts",
+        (station, first, last),
+    )
+    for r in cursor:
+        local, utc = _local_text(r["ts"], zone)
+        cells = ["" if r[c] is None else f"{r[c]:g}" for c, _ in used]
         yield f"{local},{utc}," + ",".join(cells) + "\r\n"

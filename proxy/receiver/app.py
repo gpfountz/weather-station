@@ -59,9 +59,14 @@ def create_app(cfg: Config) -> FastAPI:
         raw_query = request.scope["query_string"].decode("latin-1")
         received_at = time.time()
         try:
-            parsed = parse_upload(raw_query, received_at)
+            parsed = parse_upload(raw_query, received_at, cfg.max_clock_skew_s)
         except BadUpload as exc:
             return PlainTextResponse(f"bad request: {exc}\n", status_code=400)
+        refusal = request.app.state.receiver.refusal(parsed.station_id)
+        if refusal:
+            return PlainTextResponse(f"refused: {refusal}\n", status_code=403)
+        if parsed.ts_adjusted:
+            log.warning("%s sent a dateutc more than %.0f s from now; using the arrival time", parsed.station_id, cfg.max_clock_skew_s)
         request.app.state.receiver.submit(parsed, request.url.path, raw_query, received_at)
         # The same body Weather Underground returns, so the console is satisfied at once.
         return PlainTextResponse("success\n")
@@ -78,6 +83,10 @@ def create_app(cfg: Config) -> FastAPI:
     @app.get("/health/db")
     def health_db(request: Request) -> PlainTextResponse:
         return _verdict(health.db_check(request.app.state.receiver.state))
+
+    @app.get("/health/snapshot")
+    def health_snapshot(request: Request) -> PlainTextResponse:
+        return _verdict(health.snapshot_check(request.app.state.receiver.state, cfg))
 
     @app.get("/health/console/{station_id}")
     def health_console(station_id: str, request: Request) -> PlainTextResponse:
