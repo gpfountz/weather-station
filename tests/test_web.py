@@ -193,3 +193,33 @@ def test_database_missing_gives_503_but_health_stays_ok(tmp_path):
     c = make_client(tmp_path)
     assert c.get("/api/stations").status_code == 503
     assert c.get("/health-web").status_code == 200
+
+
+def test_history_is_coarsened_to_stay_under_the_point_limit(data_dir):
+    c = make_client(data_dir, max_history_points=500)
+    d = c.get("/api/history?range=7d&res=minute").json()
+    assert d["resolution"] != "minute" and d["coarsened"] is True
+    assert len(d["t"]) <= 500
+    again = c.get("/api/history?range=24h").json()  # 1440 minutes is over the limit too
+    assert again["resolution"] in ("5min", "hour") and len(again["t"]) <= 500
+
+
+def test_history_within_the_limit_is_not_coarsened(client):
+    d = client.get("/api/history?range=24h").json()
+    assert d["resolution"] == "minute" and d["coarsened"] is False
+
+
+def test_the_csv_export_is_coarsened_over_its_own_limit_and_streams(data_dir):
+    c = make_client(data_dir, max_export_points=500)
+    r = c.get("/api/export.csv?range=24h&res=minute")
+    rows = list(csv.reader(io.StringIO(r.text)))
+    assert r.status_code == 200 and "-5min-" in r.headers["content-disposition"] or "-hour-" in r.headers["content-disposition"]
+    assert 1 < len(rows) <= 501
+
+
+def test_the_minute_csv_matches_the_readings(client):
+    r = client.get("/api/export.csv?range=24h")
+    rows = list(csv.reader(io.StringIO(r.text)))
+    times = [row[1] for row in rows[1:]]
+    assert times == sorted(times) and len(set(times)) == len(times)
+    assert "-minute-" in r.headers["content-disposition"]

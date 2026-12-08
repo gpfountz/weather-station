@@ -59,6 +59,11 @@ class HealthState:
         with self.lock:
             self.last_upload[station_id] = max(when, self.last_upload.get(station_id, 0.0))
 
+    def has_room_for(self, station_id: str, limit: int) -> bool:
+        """True for a station already known, or while fewer than `limit` stations are known."""
+        with self.lock:
+            return station_id in self.last_upload or len(self.last_upload) < limit
+
     def seed_last_upload(self, seen: dict[str, int]) -> None:
         with self.lock:
             for station_id, ts in seen.items():

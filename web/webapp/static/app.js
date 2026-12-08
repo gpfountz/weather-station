@@ -441,7 +441,7 @@ async function loadHistory() {
     const data = await api(`/api/history?${q(rangeParams())}`);
     state.history = data;
     state.historyAt = Date.now();
-    $("res-note").textContent = `${fmtFull(data.start, "minute")} to ${fmtFull(data.end - 1, "minute")}, ${RES_NAME[data.resolution]}, ${data.t.length.toLocaleString()} points.`;
+    $("res-note").textContent = `${fmtFull(data.start, "minute")} to ${fmtFull(data.end - 1, "minute")}, ${RES_NAME[data.resolution]}, ${data.t.length.toLocaleString()} points${data.coarsened ? " (coarsened to fit the size limit)" : ""}.`;
     renderCharts();
   } catch (e) {
     $("res-note").textContent = e.message;

@@ -57,3 +57,12 @@ def test_missing_and_invalid_values_become_none():
     assert up.values["humidity"] is None
     assert up.values["baromin"] == 29.9
     assert up.values["windspeedmph"] is None
+
+
+def test_a_dateutc_far_from_arrival_is_replaced_by_the_arrival_time():
+    now = 1_800_000_000
+    far = parse_upload("ID=K1&dateutc=2020-01-01+00:00:00", now, max_skew_s=86400)
+    assert far.ts == now and far.ts_adjusted
+    near = parse_upload("ID=K1&dateutc=2027-01-15+07:59:00", now, max_skew_s=86400)
+    assert not near.ts_adjusted and near.ts != now
+    assert parse_upload("ID=K1&dateutc=2020-01-01+00:00:00", now).ts_adjusted is False  # no limit by default
