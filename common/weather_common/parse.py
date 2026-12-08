@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import parse_qsl
 
 # Query parameter (lower case) -> readings column. The console sends 'UV' in capitals.
@@ -87,7 +87,7 @@ def _parse_dateutc(text: str | None, received_at: float) -> int:
             parsed = datetime.strptime(text.strip(), fmt)
         except ValueError:
             continue
-        return int(parsed.replace(tzinfo=timezone.utc).timestamp())
+        return int(parsed.replace(tzinfo=UTC).timestamp())
     return int(received_at)
 
 

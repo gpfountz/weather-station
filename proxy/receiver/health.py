@@ -81,8 +81,9 @@ def overall(state: HealthState, cfg: Config, now: float | None = None) -> tuple[
         last_uploads = dict(state.last_upload)
         proxies = {k: v for k, v in state.proxy.items()}
     for station_id in known:
-        console = console_check(state, cfg, station_id, now)
-        proxy = proxy_check(state, cfg, station_id)
+        # Both are None only for an unknown station, and these were just read from the known ones.
+        console = console_check(state, cfg, station_id, now) or (False, "unknown station")
+        proxy = proxy_check(state, cfg, station_id) or (False, "unknown station")
         local_only = cfg.is_local_only(station_id)
         entry = {
             "local_only": local_only,

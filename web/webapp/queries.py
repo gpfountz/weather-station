@@ -21,6 +21,7 @@ import math
 import sqlite3
 import time
 from collections import defaultdict
+from collections.abc import Collection
 from datetime import date, datetime, timedelta
 from datetime import time as dtime
 from zoneinfo import ZoneInfo
@@ -50,14 +51,15 @@ def _degrees(sin_sum: float, cos_sum: float, n: int) -> float | None:
 # ---------------------------------------------------------------- stations / current
 
 
-def list_stations(conn: sqlite3.Connection, hide_test: bool) -> list[dict]:
+def list_stations(conn: sqlite3.Connection, local_only: Collection[str] = (), hide_local_only: bool = False) -> list[dict]:
+    """Stations for the picker. Local-only ones (the TEST station) go last, or are left out."""
     rows = conn.execute("SELECT id, display_name, first_seen, last_seen FROM stations ORDER BY id").fetchall()
     out = [
         {"id": r["id"], "name": r["display_name"], "first_seen": r["first_seen"], "last_seen": r["last_seen"]}
         for r in rows
-        if not (hide_test and r["id"] == "TEST")
+        if not (hide_local_only and r["id"] in local_only)
     ]
-    out.sort(key=lambda s: (s["id"] == "TEST", s["id"]))  # real stations first
+    out.sort(key=lambda s: (s["id"] in local_only, s["id"]))  # real stations first
     return out
 
 
@@ -213,7 +215,7 @@ def _minute_series(conn, station, first, last) -> tuple[list[int], dict[str, lis
 
 
 class _Bucket:
-    __slots__ = ("sums", "n", "lo", "hi", "gust", "sin", "cos", "nd", "rain", "has_rain")
+    __slots__ = ("cos", "gust", "has_rain", "hi", "lo", "n", "nd", "rain", "sin", "sums")
 
     def __init__(self) -> None:
         self.sums: dict[str, float] = defaultdict(float)

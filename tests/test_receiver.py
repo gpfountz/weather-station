@@ -240,3 +240,28 @@ def test_nightly_maintenance_snapshots_and_clears_old_raw_text(cfg, wu):
         client.app.state.receiver.run_maintenance("20261207")
     assert (cfg.backup_dir / "weather-20261207.sqlite3").is_file()
     assert readings(cfg)[0]["raw_query"] is None and readings(cfg)[0]["tempf"] == 1.0
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "ID=KTEST1&tempf=" + "9" * 5000 + "&dateutc=now",  # a very long value
+        "ID=KTEST1&tempf=%FF%FE&note=%00%01&dateutc=now",  # bytes that are not UTF-8, control characters
+        "ID=KTEST1&tempf=abc&humidity=&winddir=nan&windspeedmph=inf&dateutc=garbage",  # junk values
+        "ID=KTEST1&&&=&tempf=1&tempf=2&dateutc=now",  # odd structure, repeated keys
+    ],
+)
+def test_hostile_or_malformed_uploads_never_break_the_receiver(cfg, wu, query):
+    with TestClient(create_app(cfg)) as client:
+        assert upload(client, query).status_code in (200, 400)
+        # whatever happened, the receiver still takes a normal upload afterwards
+        assert upload(client, "ID=KTEST1&tempf=7&dateutc=now").text == "success\n"
+        assert wait_for(lambda: any(r["tempf"] == 7.0 for r in readings(cfg)))
+        assert client.get("/health/db").status_code == 200
+
+
+def test_a_station_id_cannot_smuggle_anything(cfg, wu):
+    with TestClient(create_app(cfg)) as client:
+        for bad in ("ID=../../etc&tempf=1", "ID=a%20b&tempf=1", "ID=" + "A" * 33 + "&tempf=1", "ID=&tempf=1"):
+            assert upload(client, bad).status_code == 400
+    assert readings(cfg) == [] and wu.requests == []

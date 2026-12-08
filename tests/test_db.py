@@ -94,7 +94,7 @@ def test_rebuild_matches_the_incremental_summaries(conn):
     assert db.rebuild_hourly(conn) == 260
     after = snapshot()
     assert len(before) == len(after)
-    for a, b in zip(before, after):
+    for a, b in zip(before, after, strict=True):
         assert a == pytest.approx(b)
 
 

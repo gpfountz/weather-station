@@ -61,7 +61,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(503, "database not available") from exc
 
     def visible(conn: sqlite3.Connection, station: str | None) -> str:
-        stations = queries.list_stations(conn, cfg.hide_test_station)
+        stations = queries.list_stations(conn, cfg.local_only_stations, cfg.hide_test_station)
         if not stations:
             raise HTTPException(404, "no stations yet")
         if station is None:
@@ -72,6 +72,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     def reply(payload) -> JSONResponse:
         return JSONResponse(payload, headers=NO_CACHE)
+
+    @app.exception_handler(sqlite3.Error)
+    async def database_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
+        """A database that is unreadable mid-request (not just unopenable) is a 503, not a crash."""
+        log.warning("database error on %s: %s", request.url.path, exc)
+        return JSONResponse({"detail": "database not available"}, status_code=503, headers=NO_CACHE)
 
     @app.get("/health-web")
     def health_web() -> PlainTextResponse:
@@ -85,7 +91,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def api_stations():
         conn = open_db()
         try:
-            return reply(queries.list_stations(conn, cfg.hide_test_station))
+            return reply(queries.list_stations(conn, cfg.local_only_stations, cfg.hide_test_station))
         finally:
             conn.close()
 

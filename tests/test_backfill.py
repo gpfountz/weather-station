@@ -187,7 +187,7 @@ class _Api(BaseHTTPRequestHandler):
     seen: list[str] = []
     mode = "ok"
 
-    def do_GET(self):  # noqa: N802
+    def do_GET(self):
         _Api.seen.append(self.path)
         if _Api.mode == "429":
             self.send_response(429)

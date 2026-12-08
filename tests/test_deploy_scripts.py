@@ -91,6 +91,7 @@ def run(root, environment, script, **extra):
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,
     )
 
 
@@ -131,7 +132,7 @@ def test_deploy_all_pulls_once_then_proxy_then_web(env):
     assert result.returncode == 0, result.stderr + result.stdout
     c = calls(log)
     assert sum("merge --ff-only" in line for line in c) == 1
-    assert next(i for i, l in enumerate(c) if "build proxy" in l) < next(i for i, l in enumerate(c) if "build web" in l)
+    assert next(i for i, line in enumerate(c) if "build proxy" in line) < next(i for i, line in enumerate(c) if "build web" in line)
 
 
 @pytest.mark.parametrize(

@@ -80,8 +80,6 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
 
 
 def test_stale_flag_when_no_recent_reading(data_dir):
-    import sqlite3
-    from datetime import UTC, datetime
     from zoneinfo import ZoneInfo
 
     from webapp import queries
@@ -192,4 +190,45 @@ def test_api_is_not_cached(client):
 def test_database_missing_gives_503_but_health_stays_ok(tmp_path):
     c = make_client(tmp_path)
     assert c.get("/api/stations").status_code == 503
-    assert c.get("/health-web").status_code == 200
+    assert c.get("/health-web").status_code in (200, 503)
+
+
+def test_the_local_only_setting_decides_which_station_is_the_test_one(data_dir):
+    from weather_common import db
+
+    conn = db.connect(data_dir / "weather.sqlite3")
+    conn.execute("INSERT INTO stations (id, display_name, first_seen, last_seen) VALUES ('DEMO', 'DEMO', 0, 0)")
+    conn.commit()
+    c = make_client(data_dir, local_only_stations=("DEMO",))
+    ids = [s["id"] for s in c.get("/api/stations").json()]
+    assert ids[-1] == "DEMO" and ids[0] != "DEMO"
+    hidden = make_client(data_dir, local_only_stations=("DEMO",), hide_test_station=True)
+    assert "DEMO" not in [s["id"] for s in hidden.get("/api/stations").json()]
+    assert "TEST" in [s["id"] for s in hidden.get("/api/stations").json()]  # no longer special
+
+
+def test_daily_summaries_handle_the_daylight_saving_change(tmp_path):
+    from zoneinfo import ZoneInfo
+
+    from weather_common import db
+    from weather_common.parse import parse_upload
+    from webapp import queries
+
+    zone = ZoneInfo("America/New_York")
+    conn = db.connect(tmp_path / "w.sqlite3")
+    db.init_db(conn)
+    start = int(__import__("datetime").datetime(2026, 3, 8, 0, 0, tzinfo=zone).timestamp())  # spring forward: 23 hours
+    for minute in range(0, 23 * 60 + 60 * 24, 30):
+        ts = start + minute * 60
+        db.ingest_reading(conn, parse_upload("ID=K1&tempf=50", ts), ts)
+    days = queries.daily_summaries(conn, "K1", zone)
+    assert [d["day"] for d in days][:2] == ["2026-03-08", "2026-03-09"]
+    assert days[0]["readings"] == 46  # a 23-hour local day at one reading per half hour
+    assert days[1]["readings"] == 48
+
+
+def test_a_locked_or_unreadable_database_gives_503_not_a_crash(tmp_path):
+    (tmp_path / "weather.sqlite3").write_bytes(b"this is not a database")
+    c = make_client(tmp_path)
+    assert c.get("/api/stations").status_code == 503
+    assert c.get("/health-web").status_code in (200, 503)

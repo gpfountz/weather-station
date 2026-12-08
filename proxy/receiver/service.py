@@ -151,7 +151,7 @@ class Receiver:
                     try:
                         conn.close()
                     except Exception:
-                        pass
+                        log.debug("closing the failed database connection also failed", exc_info=True)
                 conn = None
 
             elapsed = time.monotonic() - item.t0
