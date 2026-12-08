@@ -63,7 +63,7 @@ dt { color: var(--muted); font-size: .88rem; } dd { margin: 0; font-variant-nume
 #compass .ring { fill: none; stroke: var(--line); stroke-width: 2; }
 #compass .tick { stroke: var(--muted); stroke-width: 1.5; }
 #compass text { fill: var(--muted); font-size: 24px; font-weight: 600; text-anchor: middle; dominant-baseline: central; }
-#compass .arrow { fill: var(--accent); transition: transform .6s; }
+#compass .arrow { fill: var(--accent); stroke: var(--panel); stroke-width: 3; stroke-linejoin: round; paint-order: stroke; transition: transform .6s; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 4px 0 8px; }
 .ranges { display: flex; flex-wrap: wrap; gap: 6px; }
 .ranges button { min-width: 46px; justify-content: center; }
