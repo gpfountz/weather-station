@@ -21,13 +21,16 @@ import logging
 import math
 import sqlite3
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .parse import WEATHER_FIELDS, Upload, parse_upload
 
 log = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+# The schema in SCHEMA below is version 1. Every later change is a migration (see MIGRATIONS),
+# so a new database and an old one both end up at SCHEMA_VERSION by the same route.
+BASE_SCHEMA_VERSION = 1
 
 # Hourly summary measures: name -> readings column.
 HOURLY_METRICS: dict[str, str] = {
@@ -121,14 +124,76 @@ def connect(path: Path | str, read_only: bool = False, shared: bool = False) -> 
     return conn
 
 
-def init_db(conn: sqlite3.Connection) -> None:
+def _migrate_2_unique_readings(conn: sqlite3.Connection) -> set[str]:
+    """One reading per station, timestamp and source. Existing duplicates are removed, keeping
+    the first copy, so a replayed or re-sent reading can no longer be stored twice."""
+    affected = {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT station_id FROM readings WHERE id NOT IN "
+            "(SELECT MIN(id) FROM readings GROUP BY station_id, ts, source)"
+        )
+    }
+    if affected:
+        conn.execute(
+            "DELETE FROM readings WHERE id NOT IN (SELECT MIN(id) FROM readings GROUP BY station_id, ts, source)"
+        )
+    conn.execute("CREATE UNIQUE INDEX readings_unique ON readings(station_id, ts, source)")
+    return affected  # their hourly summaries counted the duplicates and must be rebuilt
+
+
+# (version, description, function). A function runs inside a transaction together with the
+# user_version bump, and may return the stations whose hourly summaries need a rebuild.
+# Never edit or reorder an entry that has shipped; add a new one.
+MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], set[str] | None]]] = [
+    (2, "one reading per station, timestamp and source", _migrate_2_unique_readings),
+]
+SCHEMA_VERSION = MIGRATIONS[-1][0] if MIGRATIONS else BASE_SCHEMA_VERSION
+
+
+def _has_data(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM readings LIMIT 1").fetchone() is not None
+
+
+def init_db(conn: sqlite3.Connection, backup_dir: Path | None = None) -> None:
+    """Create the tables if needed and bring the schema up to date.
+
+    Each pending migration runs in its own transaction. When the database holds readings and
+    `backup_dir` is given, a snapshot named premigrate-vN-<time> is written first; rolling back
+    to an older release past a migration means restoring that snapshot.
+    """
     conn.executescript(SCHEMA)
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version == 0:
-        conn.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
-    elif version > SCHEMA_VERSION:
+        conn.execute(f"PRAGMA user_version={BASE_SCHEMA_VERSION}")
+        conn.commit()
+        version = BASE_SCHEMA_VERSION
+    if version > SCHEMA_VERSION:
         raise RuntimeError(f"database schema {version} is newer than this code ({SCHEMA_VERSION})")
-    conn.commit()
+
+    for target, description, migrate in MIGRATIONS:
+        if version >= target:
+            continue
+        if backup_dir is not None and _has_data(conn):
+            path = snapshot(conn, backup_dir, f"v{target}-{time.strftime('%Y%m%d-%H%M%S')}", keep=1000, prefix="premigrate")
+            log.info("snapshot before migration %d: %s", target, path)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= target:  # another process got there first
+                conn.rollback()
+                version = target
+                continue
+            rebuild = migrate(conn) or set()
+            conn.execute(f"PRAGMA user_version={target}")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        version = target
+        log.info("migrated the database to schema %d: %s", target, description)
+        for station in sorted(rebuild):
+            log.info("rebuilding hourly summaries for %s", station)
+            rebuild_hourly(conn, station)
 
 
 def rain_delta(previous_daily: float | None, daily: float | None) -> float | None:
@@ -191,7 +256,8 @@ def hourly_row(station_id: str, ts: int, v: dict[str, float | None], rain: float
 def ingest_reading(
     conn: sqlite3.Connection, upload: Upload, received_at: float, source: str = "live"
 ) -> bool:
-    """Store one reading and update its hourly summary. Returns True for a new station."""
+    """Store one reading and update its hourly summary. Returns True for a new station.
+    A reading already stored for the same station, timestamp and source is ignored."""
     v = upload.values
     with conn:
         cur = conn.execute(
@@ -209,8 +275,8 @@ def ingest_reading(
             (upload.station_id, upload.ts),
         ).fetchone()
         delta = rain_delta(prev["dailyrainin"] if prev else None, v.get("dailyrainin"))
-        conn.execute(
-            f"INSERT INTO readings (station_id, ts, received_at, source, raw_query, rain_delta_in, "
+        cur = conn.execute(
+            f"INSERT OR IGNORE INTO readings (station_id, ts, received_at, source, raw_query, rain_delta_in, "
             f"{', '.join(WEATHER_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, {', '.join('?' * len(WEATHER_FIELDS))})",
             (
                 upload.station_id,
@@ -222,7 +288,8 @@ def ingest_reading(
                 *[v.get(name) for name in WEATHER_FIELDS],
             ),
         )
-        conn.execute(_HOURLY_UPSERT, hourly_row(upload.station_id, upload.ts, v, delta))
+        if cur.rowcount == 1:  # a duplicate is skipped, so it must not be counted again
+            conn.execute(_HOURLY_UPSERT, hourly_row(upload.station_id, upload.ts, v, delta))
     return new_station
 
 
@@ -305,18 +372,29 @@ def write_fallback(path: Path, upload: Upload, received_at: float) -> None:
 
 
 def replay_fallback(conn: sqlite3.Connection, path: Path) -> int:
-    """Store every reading in the fallback file, then rename the file. Returns the count."""
+    """Store every readable reading in the fallback file, then rename the file. Returns the count.
+
+    Safe to run again after an interruption: a reading that is already stored is skipped.
+    Lines that cannot be read are moved to a .unreadable file next to it, not dropped."""
     if not path.is_file():
         return 0
-    count = 0
+    count, unreadable = 0, []
     for line in path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        item = json.loads(line)
-        upload = parse_upload(item["raw_query"], item["received_at"])
+        try:
+            item = json.loads(line)
+            upload = parse_upload(item["raw_query"], item["received_at"])
+        except (ValueError, KeyError, TypeError) as exc:
+            log.error("fallback line could not be read (%s): %.80s", exc, line)
+            unreadable.append(line)
+            continue
         ingest_reading(conn, upload, item["received_at"], source="replay")
         count += 1
-    path.rename(path.with_name(f"{path.name}.replayed-{int(time.time())}"))
+    stamp = int(time.time())
+    if unreadable:
+        path.with_name(f"{path.name}.unreadable-{stamp}").write_text("\n".join(unreadable) + "\n", encoding="utf-8")
+    path.rename(path.with_name(f"{path.name}.replayed-{stamp}"))
     return count
 
 
@@ -333,12 +411,12 @@ def clear_old_raw(conn: sqlite3.Connection, now: float, years: float) -> int:
     return cur.rowcount
 
 
-def snapshot(conn: sqlite3.Connection, backup_dir: Path, stamp: str, keep: int) -> Path:
+def snapshot(conn: sqlite3.Connection, backup_dir: Path, stamp: str, keep: int, prefix: str = "weather") -> Path:
     """Write a consistent copy of the database using SQLite's backup API, then prune."""
     backup_dir.mkdir(parents=True, exist_ok=True)
-    for leftover in backup_dir.glob("weather-*.sqlite3.partial"):  # from a run that died half way
+    for leftover in backup_dir.glob(f"{prefix}-*.sqlite3.partial"):  # from a run that died half way
         leftover.unlink(missing_ok=True)
-    final = backup_dir / f"weather-{stamp}.sqlite3"
+    final = backup_dir / f"{prefix}-{stamp}.sqlite3"
     partial = final.with_suffix(".sqlite3.partial")
     target = sqlite3.connect(partial)
     try:
@@ -349,7 +427,7 @@ def snapshot(conn: sqlite3.Connection, backup_dir: Path, stamp: str, keep: int) 
         raise
     target.close()
     partial.replace(final)
-    for old in sorted(backup_dir.glob("weather-*.sqlite3"))[:-keep]:
+    for old in sorted(backup_dir.glob(f"{prefix}-*.sqlite3"))[:-keep]:
         old.unlink()
     return final
 
