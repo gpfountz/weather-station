@@ -16,7 +16,8 @@
 #
 # Each deploy: check this is the DiskStation, pull main, build the image tagged with the
 # short commit (the running container is untouched while it builds), then swap: stop the old
-# container, fix data/ ownership if needed, start the new one, and wait for it to be healthy.
+# container (through DSM's API, so Container Manager sees an expected stop), fix data/
+# ownership if needed, start the new one, and wait for it to be healthy.
 # If it is not, the previously deployed image is put back. Images are kept for the last
 # KEEP_IMAGES deploys, and .deployed/<service>.history lists the good ones, newest last.
 
@@ -26,6 +27,10 @@ SYNOINFO="${WS_SYNOINFO:-/etc/synoinfo.conf}"
 HEALTH_TIMEOUT="${WS_HEALTH_TIMEOUT:-90}"
 POLL_SECONDS="${WS_POLL_SECONDS:-3}"
 KEEP_IMAGES=5
+# DSM's own API client. Stopping through it tells Container Manager the stop is expected, so it
+# does not email "Container ... stopped unexpectedly" on every deploy.
+SYNOWEBAPI="${WS_SYNOWEBAPI:-/usr/syno/bin/synowebapi}"
+STOP_TIMEOUT="${WS_STOP_TIMEOUT:-60}"
 STATE_DIR="$ROOT/.deployed"
 
 log() { printf '[deploy] %s\n' "$*"; }
@@ -164,10 +169,49 @@ wait_ready() {
   docker exec "$container" python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8090/health/db', timeout=4)" >/dev/null 2>&1
 }
 
+container_running() {
+  [ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null || true)" = "true" ]
+}
+
+wait_stopped() {
+  local container="$1" deadline=$((SECONDS + STOP_TIMEOUT))
+  while container_running "$container"; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep "$POLL_SECONDS"
+  done
+}
+
+# stop_service proxy|web: a graceful stop that Container Manager treats as expected. On DSM the
+# stop goes through SYNO.Docker.Container (as in the financial dashboard's deploy); Docker still
+# sends SIGTERM and waits out the compose stop_grace_period, so queues drain as before. If DSM
+# does not confirm the stop, fall back to "compose stop" (the deploy goes on, but Container
+# Manager may send its notice for that run).
+stop_service() {
+  local service="$1" container="weather-station-$1" response
+  if ! container_running "$container"; then
+    compose stop "$service" >/dev/null 2>&1 || true
+    return 0
+  fi
+  if [ -x "$SYNOWEBAPI" ]; then
+    log "stopping $container through DSM (an expected stop for Container Manager)"
+    response="$("$SYNOWEBAPI" --exec api=SYNO.Docker.Container version=1 method=stop "name=\"$container\"" 2>/dev/null || true)"
+    if printf '%s' "$response" | grep -Eq '"success"[[:space:]]*:[[:space:]]*true'; then
+      wait_stopped "$container" && return 0
+      log "warning: $container is still running ${STOP_TIMEOUT}s after DSM's stop; stopping it with docker"
+    elif ! container_running "$container"; then
+      log "note: DSM did not confirm the stop, but $container has stopped"
+      return 0
+    else
+      log "warning: DSM did not confirm the stop of $container; stopping it with docker (Container Manager may send a notice)"
+    fi
+  fi
+  compose stop "$service" || true
+}
+
 # swap_service proxy|web <tag>: the only step that stops anything, so the only downtime.
 swap_service() {
   local service="$1" tag="$2"
-  compose stop "$service" || true
+  stop_service "$service"
   ensure_data_owner || return 1
   WS_TAG="$tag" compose up -d --no-deps --force-recreate --no-build "$service"
 }

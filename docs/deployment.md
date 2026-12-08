@@ -54,6 +54,10 @@ sudo ./scripts/deploy_all.sh     # both, pulling once
 
 Each script checks it is running as root on the host named `diskstation` with DSM's `/etc/synoinfo.conf`, pulls `main` using your deploy key (git runs as the user who ran `sudo`), and builds the image tagged with the short commit **while the running container keeps running**. Only then does it swap: stop the old container, give `data/` to the container user, start the new one, and wait for Docker to report it healthy (the receiver must also report its database healthy on `/health/db`). If that fails, the previously deployed image is put back and the script exits with an error. A failed build leaves the running container alone. The swap takes a few seconds, so with one upload a minute at most one reading is missed.
 
+### No "stopped unexpectedly" notices
+
+Container Manager emails "Container ... stopped unexpectedly" whenever a container stops without DSM asking for it, even after a clean, graceful `docker stop`. So the deploy and rollback scripts stop the old container through DSM's own API (`/usr/syno/bin/synowebapi --exec api=SYNO.Docker.Container version=1 method=stop`), the same approach as the financial dashboard. Docker still sends SIGTERM and allows the `stop_grace_period` (40 s for the receiver, so its queues drain), and the script waits for the container to stop before the new one starts. If DSM does not confirm the stop, the script logs a warning and stops the container with `docker compose stop` instead, so the deploy still goes ahead; Container Manager may send its notice for that run. A container that crashes, or a new one that fails its health check and is replaced by the rollback, can still produce a notice: those are real failures.
+
 The last 5 images per service are kept (`weather-station-proxy:<commit>`); `.deployed/<service>.history` lists the ones that ran healthy, newest last.
 
 ### Containers run unprivileged

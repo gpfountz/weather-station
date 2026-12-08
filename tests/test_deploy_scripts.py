@@ -33,11 +33,26 @@ case "$1 $2" in
     [[ "$*" == *"--format"* ]] && echo "sha256:0123456789abcdef"
     exit "${STUB_HAS_IMAGE:-0}" ;;
 esac
+RUNNING="$(dirname "$STUB_LOG")/running"
+if [ "$1" = "inspect" ] && [[ "$*" == *".State.Running"* ]]; then cat "$RUNNING" 2>/dev/null || echo true; exit 0; fi
+if [ "$1" = "compose" ] && [[ " $* " == *" stop "* ]]; then echo false > "$RUNNING"; fi
+if [ "$1" = "compose" ] && [[ " $* " == *" up "* ]]; then echo true > "$RUNNING"; fi
 if [ "$1" = "inspect" ]; then echo "${STUB_STATE:-running healthy}"; exit 0; fi
 if [ "$1" = "exec" ]; then exit "${STUB_GATE_FAILS:-0}"; fi
 if [ "$1" = "images" ]; then printf '%s\n' latest ${STUB_TAGS:-}; exit 0; fi
 if [ "$1" = "compose" ] && [[ "$*" == *"build"* ]] && [ -n "${STUB_BUILD_FAILS:-}" ]; then exit 1; fi
 exit 0
+"""
+
+# Stands in for DSM's /usr/syno/bin/synowebapi. STUB_SYNO_REPLY is its answer; a successful
+# stop marks the container stopped unless STUB_SYNO_NO_STOP is set.
+SYNOWEBAPI = r"""#!/bin/bash
+echo "synowebapi $*" >> "$STUB_LOG"
+reply="${STUB_SYNO_REPLY-{\"success\":true}}"
+if [[ "$reply" == *'"success":true'* ]] && [ -z "${STUB_SYNO_NO_STOP:-}" ]; then
+  echo false > "$(dirname "$STUB_LOG")/running"
+fi
+echo "$reply"
 """
 
 GIT = r"""#!/bin/bash
@@ -67,7 +82,7 @@ def env(tmp_path):
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in {"docker": DOCKER, "git": GIT}.items():
+    for name, body in {"docker": DOCKER, "git": GIT, "synowebapi": SYNOWEBAPI}.items():
         (bin_dir / name).write_text(body)
     (bin_dir / "chown").write_text('#!/bin/bash\necho "chown $*" >> "$STUB_LOG"\n')
     (bin_dir / "id").write_text('#!/bin/bash\necho "${STUB_UID:-0}"\n')
@@ -86,6 +101,9 @@ def env(tmp_path):
         "WS_SYNOINFO": str(synoinfo),
         "WS_POLL_SECONDS": "0",
         "WS_HEALTH_TIMEOUT": "1",
+        "WS_STOP_TIMEOUT": "1",
+        # Not DSM by default; the tests below that cover DSM point this at the stub.
+        "WS_SYNOWEBAPI": str(tmp_path / "no-synowebapi"),
     }
     environment.pop("SUDO_USER", None)
     return root, environment, log
@@ -319,3 +337,59 @@ def test_only_the_last_five_images_are_kept(env):
     assert result.returncode == 0
     removed = [line for line in calls(log) if "docker rmi" in line]
     assert removed == ["docker rmi weather-station-proxy:t6", "docker rmi weather-station-proxy:t7"]
+
+
+def dsm(environment):
+    return {**environment, "WS_SYNOWEBAPI": str(Path(environment["PATH"].split(":")[0]) / "synowebapi")}
+
+
+def test_on_dsm_the_old_container_is_stopped_through_dsm_before_the_swap(env):
+    root, environment, log = env
+    result = run(root, dsm(environment), "deploy_proxy.sh")
+    assert result.returncode == 0, result.stderr + result.stdout
+    c = calls(log)
+    syno = next(i for i, line in enumerate(c) if line.startswith("synowebapi"))
+    assert c[syno] == 'synowebapi --exec api=SYNO.Docker.Container version=1 method=stop name="weather-station-proxy"'
+    assert not any("compose" in line and " stop " in f"{line} " for line in c)
+    build = next(i for i, line in enumerate(c) if "build proxy" in line)
+    chown = next(i for i, line in enumerate(c) if line.startswith("chown"))
+    up = next(i for i, line in enumerate(c) if "up -d --no-deps --force-recreate" in line)
+    assert build < syno < chown < up
+    assert "proxy is healthy (abc1234)" in result.stdout
+
+
+def test_on_dsm_a_refused_stop_falls_back_to_compose_stop(env):
+    root, environment, log = env
+    result = run(root, dsm(environment), "deploy_proxy.sh", STUB_SYNO_REPLY='{"success":false,"error":{"code":117}}')
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "DSM did not confirm the stop" in result.stdout
+    c = calls(log)
+    syno = next(i for i, line in enumerate(c) if line.startswith("synowebapi"))
+    stop = next(i for i, line in enumerate(c) if "compose" in line and "stop proxy" in line)
+    assert syno < stop
+
+
+def test_on_dsm_a_stop_that_does_not_finish_in_time_falls_back_to_compose_stop(env):
+    root, environment, log = env
+    result = run(root, dsm(environment), "deploy_proxy.sh", STUB_SYNO_NO_STOP=1)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "still running" in result.stdout
+    assert any("compose" in line and "stop proxy" in line for line in calls(log))
+
+
+def test_on_dsm_a_container_that_is_not_running_is_not_stopped_through_dsm(env):
+    root, environment, log = env
+    (log.parent / "running").write_text("false\n")
+    result = run(root, dsm(environment), "deploy_proxy.sh")
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert not any(line.startswith("synowebapi") for line in calls(log))
+
+
+def test_on_dsm_rollback_also_stops_through_dsm(env):
+    root, environment, log = env
+    run(root, environment, "deploy_proxy.sh")
+    (root / ".deployed" / "proxy.history").write_text("1111111\nabc1234\n")
+    log.write_text("")
+    result = run(root, dsm(environment), "rollback.sh", "--only", "proxy")
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert 'synowebapi --exec api=SYNO.Docker.Container version=1 method=stop name="weather-station-proxy"' in calls(log)
