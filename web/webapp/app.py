@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -44,14 +46,34 @@ class RevalidatedFiles(StaticFiles):
         response = super().file_response(*args, **kwargs)
         response.headers["Cache-Control"] = "no-cache"
         return response
-RECORDS_TTL = 60.0
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or load_config()
     zone = ZoneInfo(cfg.timezone)
-    app = FastAPI(title="Weather station web", docs_url=None, redoc_url=None, openapi_url=None)
-    cache: dict[tuple, tuple[float, object]] = {}
+    days_cache = queries.DailyCache(zone)
+
+    def warm_up() -> None:
+        """Build each station's past daily summaries once at start, so the first Records visit is quick."""
+        started = time.monotonic()
+        try:
+            conn = db.connect(cfg.db_path, read_only=True)
+            try:
+                for s in queries.list_stations(conn, cfg.local_only_stations, cfg.hide_test_station):
+                    days_cache.get(conn, s["id"])
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            log.warning("daily summary warm-up skipped: %s", exc)
+            return
+        log.info("daily summaries ready in %.1f s", time.monotonic() - started)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        threading.Thread(target=warm_up, name="warm-up", daemon=True).start()
+        yield
+
+    app = FastAPI(title="Weather station web", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
     def open_db(shared: bool = False) -> sqlite3.Connection:
         try:
@@ -174,13 +196,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return StreamingResponse(stream(), media_type="text/csv", headers=headers)
 
     def daily(conn, station):
-        key = ("daily", station)
-        hit = cache.get(key)
-        if hit and time.monotonic() - hit[0] < RECORDS_TTL:
-            return hit[1]
-        value = queries.daily_summaries(conn, station, zone)
-        cache[key] = (time.monotonic(), value)
-        return value
+        return days_cache.get(conn, station)
 
     @app.get("/api/records")
     def api_records(station: str | None = None):

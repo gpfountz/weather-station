@@ -37,7 +37,12 @@
 
 <main>
 <section id="view-now" class="view" aria-labelledby="tab-now">
-  <div class="tiles">
+  <div id="now-loading" class="loading" role="status" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="loading-title">Loading current conditions…</p>
+    <p class="sub">This normally takes a moment.</p>
+  </div>
+  <div class="tiles" id="now-body">
     <article class="tile tile-temp">
       <h2>Outdoor temperature</h2>
       <p class="big"><span id="t-temp">--</span><small>&deg;F</small></p>
@@ -113,15 +118,29 @@
     </form>
     <a id="csv" class="button" href="#" download>Download CSV</a>
   </div>
+  <div id="history-loading" class="loading" role="status" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="loading-title">Loading history…</p>
+    <p class="sub">Longer ranges can take a few seconds.</p>
+  </div>
+  <div id="history-body">
   <p id="res-note" class="sub"></p>
   <div id="charts" class="charts"></div>
+  </div>
 </section>
 
 <section id="view-records" class="view" aria-labelledby="tab-records" hidden>
+  <div id="records-loading" class="loading" role="status" hidden>
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="loading-title">Loading records…</p>
+    <p class="sub">Going through all of the station's history. This can take a few seconds.</p>
+  </div>
+  <div id="records-body">
   <div id="records"></div>
   <h2 class="section">Daily summary</h2>
   <label class="month">Month <select id="month"></select></label>
   <div class="scroll"><table id="daily" class="table"></table></div>
+  </div>
 </section>
 </main>
 
