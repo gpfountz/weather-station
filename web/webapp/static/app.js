@@ -53,6 +53,7 @@ function showBanner(text) {
 }
 
 // ---------------------------------------------------------------- current conditions
+let arrowAngle = null;
 function drawCompass(deg) {
   const svg = $("compass");
   if (!svg.firstChild) {
@@ -70,7 +71,12 @@ function drawCompass(deg) {
   }
   const arrow = $("arrow");
   arrow.style.display = deg === null ? "none" : "";
-  if (deg !== null) arrow.setAttribute("transform", `rotate(${deg})`);
+  if (deg !== null) {
+    // Keep a running angle so the slide always takes the short way round (350° to 10° turns 20°, not 340°).
+    if (arrowAngle === null) arrowAngle = deg;
+    else arrowAngle += ((((deg - arrowAngle) % 360) + 540) % 360) - 180;
+    arrow.style.transform = `rotate(${arrowAngle}deg)`;
+  }
   svg.setAttribute("aria-label", deg === null ? "Wind direction unknown" : `Wind from ${deg} degrees`);
 }
 
