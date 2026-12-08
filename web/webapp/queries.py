@@ -63,7 +63,8 @@ def list_stations(conn: sqlite3.Connection, local_only: Collection[str] = (), hi
     return out
 
 
-def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None) -> dict | None:
+def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None,
+            max_points: int | None = None) -> dict | None:
     now = time.time() if now is None else now
     row = conn.execute("SELECT * FROM readings WHERE station_id = ? ORDER BY ts DESC LIMIT 1", (station,)).fetchone()
     if row is None:
@@ -118,13 +119,30 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
         "rain_daily": row["dailyrainin"],
-        "rain_weekly": row["weeklyrainin"],
-        "rain_monthly": row["monthlyrainin"],
-        "rain_yearly": row["yearlyrainin"],
+        **{f"rain_{name}": total for name, total in rain_totals(conn, station, zone, now, max_points).items()},
         "rain_total": row["totalrainin"],
         "uv": row["uv"],
         "solar": row["solarradiation"],
     }
+
+
+RAIN_TOTAL_RANGES = {"weekly": "7d", "monthly": "30d", "yearly": "1y"}
+
+
+def rain_totals(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float,
+                max_points: int | None = None) -> dict[str, float | None]:
+    """Rain in the last 7, 30 and 365 days: the same figures as the end of the cumulative
+    line on the History view's 7d, 30d and 1y rain charts, built by the same query.
+
+    Summed from the stored history (live and backfilled readings alike) rather than the
+    console's weekly, monthly and yearly counters. None when the range has no rain data.
+    """
+    out = {}
+    for name, range_name in RAIN_TOTAL_RANGES.items():
+        first, last = resolve_range(conn, station, range_name, None, None, zone, now)
+        rain = [v for v in history(conn, station, first, last, zone, None, max_points)["series"]["rain"] if v is not None]
+        out[name] = round(sum(rain), 2) if rain else None
+    return out
 
 
 # ---------------------------------------------------------------- ranges and history

@@ -108,7 +108,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def api_current(station: str | None = None):
         conn = open_db()
         try:
-            data = queries.current(conn, visible(conn, station), zone)
+            data = queries.current(conn, visible(conn, station), zone, max_points=cfg.max_history_points)
         finally:
             conn.close()
         if data is None:
