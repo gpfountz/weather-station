@@ -189,10 +189,10 @@ def test_api_is_not_cached(client):
     assert client.get("/api/current").headers["cache-control"] == "no-store"
 
 
-def test_database_missing_gives_503_but_health_stays_ok(tmp_path):
+def test_database_missing_gives_503_and_health_says_so(tmp_path):
     c = make_client(tmp_path)
     assert c.get("/api/stations").status_code == 503
-    assert c.get("/health-web").status_code == 200
+    assert c.get("/health-web").status_code == 503  # the page is not healthy without its database
 
 
 def test_history_is_coarsened_to_stay_under_the_point_limit(data_dir):

@@ -1,6 +1,7 @@
 # Real configuration, secrets and data live here on the NAS and are never committed.
 /config/
 /data/
+/.deployed/
 
 __pycache__/
 *.pyc

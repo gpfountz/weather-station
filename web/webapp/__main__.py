@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 import uvicorn
 
@@ -29,7 +30,7 @@ from .app import create_app
 def main() -> None:
     cfg = load_config()
     setup_logging("web", cfg.log_dir)
-    logging.getLogger(__name__).info("starting web page")
+    logging.getLogger(__name__).info("starting web page (build %s)", os.environ.get("WS_BUILD", "unknown"))
     uvicorn.run(create_app(cfg), host=cfg.web_host, port=cfg.web_port, access_log=False, log_config=None)
 
 

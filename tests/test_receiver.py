@@ -380,7 +380,9 @@ def test_a_wrong_dateutc_is_ignored_and_the_arrival_time_is_stored(cfg, wu):
     with TestClient(create_app(cfg)) as client:
         before = time.time()
         upload(client, "ID=KTEST1&tempf=1&dateutc=2020-01-01+00:00:00")
+        time.sleep(1.1)  # a reading with the same timestamp is a duplicate, so keep them a second apart
         upload(client, "ID=KTEST1&tempf=2&dateutc=2999-01-01+00:00:00")
+        time.sleep(1.1)
         upload(client, "ID=KTEST1&tempf=3&dateutc=now")
         assert wait_for(lambda: len(readings(cfg)) == 3)
         assert wait_for(lambda: len(wu.requests) == 3)
@@ -413,7 +415,7 @@ def test_the_number_of_stations_is_capped(cfg, wu):
         assert upload(client, "ID=A1&tempf=1&dateutc=now").status_code == 200
         assert upload(client, "ID=B1&tempf=1&dateutc=now").status_code == 200
         assert upload(client, "ID=C1&tempf=1&dateutc=now").status_code == 403
-        assert upload(client, "ID=A1&tempf=2&dateutc=now").status_code == 200  # known stations still work
+        assert upload(client, f"ID=A1&tempf=2&dateutc={minutes_ago(1)}").status_code == 200  # known stations still work
         assert wait_for(lambda: len(readings(cfg)) == 3)
 
 

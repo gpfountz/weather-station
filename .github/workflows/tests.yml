@@ -43,7 +43,7 @@ jobs:
       - name: Prepare config and data folders
         run: |
           mkdir -p config data
-          printf 'BIND_ADDR=127.0.0.1\n' > config/.env
+          printf 'BIND_ADDR=127.0.0.1\nWS_UID=%s\nWS_GID=%s\n' "$(id -u)" "$(id -g)" > config/.env
           cp config.example/config.toml config/config.toml
       - run: docker compose --env-file config/.env config -q
       - run: docker compose --env-file config/.env build
