@@ -58,7 +58,7 @@ The last 5 images per service are kept (`weather-station-proxy:<commit>`); `.dep
 
 ### Containers run unprivileged
 
-The containers run as a normal user with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The user is `WS_UID:WS_GID` from `config/.env` if set, otherwise the user who ran `sudo` (check yours with `id`). The first deploy after this change gives `data/` to that user automatically (the old containers ran as root); later deploys leave it alone.
+The containers run as a normal user with a read-only root filesystem, no Linux capabilities and `no-new-privileges`. The user is `WS_UID:WS_GID` from `config/.env` if set, otherwise the user who ran `sudo` (check yours with `id`). Every deploy gives `data/` to that user (`chown -R`, after the old container has stopped and before the new one starts), because the old containers ran as root and left root-owned files behind.
 
 ## Rolling back
 

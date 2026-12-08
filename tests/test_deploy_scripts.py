@@ -143,16 +143,26 @@ def test_the_first_deploy_remembers_the_image_that_was_running(env):
     assert history[0].startswith("legacy-") and history[-1] == "abc1234"
 
 
-def test_data_ownership_is_fixed_only_when_it_is_wrong(env):
+def test_data_is_given_to_the_container_user_on_every_swap_after_the_old_container_stops(env):
     root, environment, log = env
     (root / "data" / "weather.sqlite3").write_text("x")
-    run(root, environment, "deploy_proxy.sh")
-    assert not any(line.startswith("chown") for line in calls(log))
     (root / "config" / ".env").write_text("BIND_ADDR=127.0.0.1\nWS_UID=4242\nWS_GID=4243\n")
-    run(root, environment, "deploy_proxy.sh")
+    result = run(root, environment, "deploy_proxy.sh")
+    assert result.returncode == 0, result.stderr + result.stdout
     c = calls(log)
     assert f"chown -R 4242:4243 {root}/data" in c
-    assert next(i for i, line in enumerate(c) if "stop proxy" in line) < next(i for i, line in enumerate(c) if line.startswith("chown"))
+    stop = next(i for i, line in enumerate(c) if "stop proxy" in line)
+    chown = next(i for i, line in enumerate(c) if line.startswith("chown"))
+    up = next(i for i, line in enumerate(c) if "up -d --no-deps --force-recreate --no-build proxy" in line)
+    assert stop < chown < up
+
+
+def test_a_failed_chown_stops_the_deploy_before_the_new_container_starts(env):
+    root, environment, log = env
+    (Path(environment["PATH"].split(":")[0]) / "chown").write_text('#!/bin/bash\necho "chown $*" >> "$STUB_LOG"\nexit 1\n')
+    result = run(root, environment, "deploy_proxy.sh")
+    assert result.returncode == 1 and "could not change the owner" in result.stdout
+    assert not any("up -d" in line for line in calls(log))
 
 
 def test_a_failing_database_check_counts_as_unhealthy_and_rolls_back(env):

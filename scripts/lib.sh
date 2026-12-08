@@ -93,13 +93,13 @@ resolve_container_user() {
   export WS_UID="$uid" WS_GID="$gid"
 }
 
-# Give data/ to the container user. Normally a no-op; the first deploy after the containers
-# stopped running as root changes the files the old root container left behind.
+# Give data/ to the container user, always. The containers used to run as root and left
+# root-owned files behind (database, logs, backups); a new file can also appear any time before
+# the swap. chown -R over data/ is quick, and there is deliberately no "is it needed" check:
+# a check built on find options did not work on every DSM.
 ensure_data_owner() {
-  if [ -n "$(find "$ROOT/data" ! -uid "$WS_UID" 2>/dev/null | head -n 1 || true)" ]; then
-    log "giving data/ to $WS_UID:$WS_GID (one time)"
-    chown -R "$WS_UID:$WS_GID" "$ROOT/data" || return 1
-  fi
+  log "giving data/ to $WS_UID:$WS_GID"
+  chown -R "$WS_UID:$WS_GID" "$ROOT/data" || { log "ERROR: could not change the owner of $ROOT/data"; return 1; }
 }
 
 build_tag() {
