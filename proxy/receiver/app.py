@@ -79,6 +79,10 @@ def create_app(cfg: Config) -> FastAPI:
     def health_db(request: Request) -> PlainTextResponse:
         return _verdict(health.db_check(request.app.state.receiver.state))
 
+    @app.get("/health/snapshot")
+    def health_snapshot(request: Request) -> PlainTextResponse:
+        return _verdict(health.snapshot_check(request.app.state.receiver.state, cfg))
+
     @app.get("/health/console/{station_id}")
     def health_console(station_id: str, request: Request) -> PlainTextResponse:
         return _verdict(health.console_check(request.app.state.receiver.state, cfg, station_id))

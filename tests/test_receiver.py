@@ -13,6 +13,7 @@
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
 import logging
+import sqlite3
 import time
 
 import pytest
@@ -58,7 +59,7 @@ def test_reading_is_stored_and_forwarded_unchanged(cfg, wu):
 def test_the_console_is_acknowledged_at_once_even_when_both_workers_are_stuck(cfg, wu, monkeypatch):
     wu.mode = "fail"
     cfg2 = type(cfg)(**{**cfg.__dict__, "retry_window_s": 30.0})
-    monkeypatch.setattr("receiver.service.db.ingest_reading", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk gone")))
+    monkeypatch.setattr("receiver.service.db.ingest_reading", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("disk gone")))
     with TestClient(create_app(cfg2)) as client:
         started = time.monotonic()
         for _ in range(5):
@@ -171,7 +172,7 @@ def test_database_failure_goes_to_the_fallback_file_and_is_reported(cfg, wu, mon
 
     def flaky(*args, **kwargs):
         if broken["on"]:
-            raise RuntimeError("disk gone")
+            raise sqlite3.OperationalError("disk gone")
         return real(*args, **kwargs)
 
     monkeypatch.setattr("receiver.service.db.ingest_reading", flaky)
@@ -240,3 +241,130 @@ def test_nightly_maintenance_snapshots_and_clears_old_raw_text(cfg, wu):
         client.app.state.receiver.run_maintenance("20261207")
     assert (cfg.backup_dir / "weather-20261207.sqlite3").is_file()
     assert readings(cfg)[0]["raw_query"] is None and readings(cfg)[0]["tempf"] == 1.0
+
+
+def test_the_ack_does_not_wait_for_a_locked_database(cfg, wu):
+    with TestClient(create_app(cfg)) as client:
+        blocker = sqlite3.connect(cfg.db_path, isolation_level=None)
+        blocker.execute("BEGIN IMMEDIATE")  # holds the write lock
+        try:
+            started = time.monotonic()
+            assert upload(client).text == "success\n"
+            assert time.monotonic() - started < 0.5  # the busy timeout is 5 s
+        finally:
+            blocker.execute("ROLLBACK")
+            blocker.close()
+        assert wait_for(lambda: len(wu.requests) == 1)
+        assert wait_for(lambda: len(readings(cfg)) == 1)
+
+
+def test_an_unsaved_forward_that_is_delivered_first_leaves_no_row_behind(cfg, wu):
+    with TestClient(create_app(cfg)) as client:
+        for i in range(5):
+            upload(client, f"ID=KTEST1&tempf={i}&dateutc=now")
+        assert wait_for(lambda: len(wu.requests) == 5)
+    assert wait_for(lambda: db.pending_wu(db.connect(cfg.db_path)) == [])
+
+
+def test_a_reading_that_can_never_be_stored_goes_straight_to_the_fallback_file(cfg, wu, monkeypatch):
+    real = db.ingest_reading
+
+    def picky(conn, upload_, received_at, *args, **kwargs):
+        if upload_.values["tempf"] == 99.0:
+            raise sqlite3.IntegrityError("constraint failed")
+        return real(conn, upload_, received_at, *args, **kwargs)
+
+    monkeypatch.setattr("receiver.service.db.ingest_reading", picky)
+    with TestClient(create_app(cfg)) as client:
+        started = time.monotonic()
+        upload(client, "ID=KTEST1&tempf=99&dateutc=now")
+        assert wait_for(lambda: cfg.fallback_path.exists())
+        assert time.monotonic() - started < cfg.retry_window_s  # no retries
+        upload(client, "ID=KTEST1&tempf=5&dateutc=now")
+        assert wait_for(lambda: len(readings(cfg)) == 1)  # the queue is not blocked
+        assert client.get("/health/db").status_code == 200  # the database itself is fine
+
+
+def test_transient_errors_are_the_busy_and_io_kind():
+    from receiver.service import is_transient
+
+    assert is_transient(sqlite3.OperationalError("database is locked"))
+    assert is_transient(OSError("disk"))
+    assert not is_transient(sqlite3.IntegrityError("x"))
+    assert not is_transient(ValueError("x"))
+
+
+def test_old_forwards_are_dropped_on_restart_and_recent_ones_are_kept(cfg, wu, caplog):
+    wu.mode = "fail"
+    long_window = type(cfg)(**{**cfg.__dict__, "retry_window_s": 60.0})
+    conn = db.connect(cfg.db_path)
+    db.init_db(conn)
+    now = time.time()
+    db.enqueue_wu(conn, "KTEST1", now - 3600, UPLOAD_PATH, "ID=KTEST1&tempf=1&dateutc=now")
+    db.enqueue_wu(conn, "KTEST1", now - 5, UPLOAD_PATH, "ID=KTEST1&tempf=2&dateutc=now")
+    conn.close()
+    with caplog.at_level(logging.ERROR):
+        with TestClient(create_app(long_window)):
+            assert wait_for(lambda: len(wu.requests) >= 1)
+            assert all("tempf=2" in r for r in wu.requests)  # the hour-old one was never sent
+            rows = db.pending_wu(db.connect(cfg.db_path))
+            assert [r["raw_query"] for r in rows] == ["ID=KTEST1&tempf=2&dateutc=now"]
+    assert "dropping a forward for KTEST1" in caplog.text
+
+
+def test_shutdown_keeps_the_reading_being_written_and_saves_the_rest(cfg, wu, monkeypatch):
+    real = db.ingest_reading
+
+    def slow(*args, **kwargs):
+        time.sleep(0.5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("receiver.service.db.ingest_reading", slow)
+    short = type(cfg)(**{**cfg.__dict__, "drain_timeout_s": 0.2})
+    with TestClient(create_app(short)) as client:
+        for i in range(4):
+            upload(client, f"ID=KTEST1&tempf={i}&dateutc=now")
+        time.sleep(0.1)  # the first one is now being written
+    stored = len(readings(cfg))
+    saved = len(cfg.fallback_path.read_text().splitlines()) if cfg.fallback_path.exists() else 0
+    assert stored >= 1 and stored + saved == 4
+
+
+def test_a_failed_snapshot_is_retried_and_reported(cfg, wu, monkeypatch):
+    real = db.snapshot
+    calls = {"fail": True}
+
+    def flaky(*args, **kwargs):
+        if calls["fail"]:
+            raise OSError("no space left")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("receiver.service.db.snapshot", flaky)
+    with TestClient(create_app(cfg)) as client:
+        receiver = client.app.state.receiver
+        assert receiver.run_maintenance("20261207") is False
+        r = client.get("/health/snapshot")
+        assert r.status_code == 503 and "no space left" in r.text
+        assert client.get("/health").status_code == 503
+        calls["fail"] = False
+        assert receiver.run_maintenance("20261207") is True
+        assert client.get("/health/snapshot").status_code == 200
+        assert client.get("/health").json()["snapshot"]["ok"] is True
+
+
+def test_an_old_snapshot_fails_the_health_check(cfg, wu):
+    with TestClient(create_app(cfg)) as client:
+        state = client.app.state.receiver.state
+        assert client.get("/health/snapshot").status_code == 200  # none yet, service just started
+        state.snapshot.last_ok_at = time.time() - 40 * 3600
+        r = client.get("/health/snapshot")
+        assert r.status_code == 503 and "old" in r.text
+        state.snapshot_ok()
+        assert client.get("/health/snapshot").status_code == 200
+
+
+def test_the_newest_snapshot_on_disk_is_remembered_across_a_restart(cfg, wu):
+    cfg.backup_dir.mkdir(parents=True)
+    (cfg.backup_dir / "weather-20261201.sqlite3").write_bytes(b"x")
+    with TestClient(create_app(cfg)) as client:
+        assert client.app.state.receiver.state.snapshot.last_ok_at is not None

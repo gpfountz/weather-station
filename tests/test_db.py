@@ -142,3 +142,31 @@ def test_read_only_connection_cannot_write(tmp_path, conn):
     ro = db.connect(tmp_path / "w.sqlite3", read_only=True)
     with pytest.raises(sqlite3.OperationalError):
         ro.execute("DELETE FROM stations")
+
+
+def test_rebuild_works_day_by_day_and_clears_stale_rows(conn):
+    base = 1_800_000_000 - 1_800_000_000 % 86400
+    for i in range(0, 4 * 24 * 60, 7):
+        put(conn, f"ID=K1&tempf={50 + i % 9}&dailyrainin={(i % 1440) / 5000}", base + i * 60)
+    conn.execute("INSERT INTO stations (id, display_name, first_seen, last_seen) VALUES ('GONE', 'GONE', 0, 0)")
+    conn.execute("INSERT INTO hourly (station_id, hour_start, n) VALUES ('GONE', ?, 1)", (base,))
+    conn.execute("INSERT INTO hourly (station_id, hour_start, n) VALUES ('K1', ?, 1)", (base - 7200,))
+    conn.commit()
+
+    good = [tuple(r) for r in conn.execute("SELECT * FROM hourly WHERE station_id = 'K1' AND hour_start >= ? ORDER BY hour_start", (base,))]
+    assert db.rebuild_hourly(conn) == len(range(0, 4 * 24 * 60, 7))
+    after = [tuple(r) for r in conn.execute("SELECT * FROM hourly ORDER BY station_id, hour_start")]
+    rebuilt = [r for r in after if r[0] == "K1"]
+    assert len(rebuilt) == len(good)
+    for a, b in zip(good, rebuilt):
+        assert [round(x, 9) if isinstance(x, float) else x for x in a] == [round(x, 9) if isinstance(x, float) else x for x in b]
+    assert not any(r[0] == "GONE" for r in after)
+    assert all(r[1] >= base for r in after)
+
+
+def test_snapshot_removes_a_partial_file_left_by_a_dead_run(conn, tmp_path):
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    (backups / "weather-20261201.sqlite3.partial").write_bytes(b"junk")
+    db.snapshot(conn, backups, "20261202", keep=7)
+    assert [p.name for p in backups.iterdir()] == ["weather-20261202.sqlite3"]

@@ -65,6 +65,8 @@ class Config:
     timezone: str = "America/New_York"
     snapshot_after_hour: int = 2
     snapshots_to_keep: int = 7
+    # /health/snapshot fails when the newest snapshot is older than this many hours.
+    snapshot_max_age_h: float = 36.0
 
     # Web page.
     web_host: str = "0.0.0.0"

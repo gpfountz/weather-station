@@ -45,6 +45,8 @@ raw_retention_years = 3
 timezone = "America/New_York"
 snapshot_after_hour = 2
 snapshots_to_keep = 7
+# /health/snapshot fails when the newest snapshot is older than this many hours.
+snapshot_max_age_h = 36
 
 [web]
 web_host = "0.0.0.0"
