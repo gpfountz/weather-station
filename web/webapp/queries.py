@@ -118,13 +118,40 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
         "rain_daily": row["dailyrainin"],
-        "rain_weekly": row["weeklyrainin"],
-        "rain_monthly": row["monthlyrainin"],
-        "rain_yearly": row["yearlyrainin"],
+        **{f"rain_{name}": total for name, total in rain_totals(conn, station, zone, ts).items()},
         "rain_total": row["totalrainin"],
         "uv": row["uv"],
         "solar": row["solarradiation"],
     }
+
+
+def rain_period_starts(ts: float, zone: ZoneInfo) -> dict[str, int]:
+    """Local midnight starting this calendar week (Sunday, as on the console), month and year."""
+    today = datetime.fromtimestamp(ts, zone).date()
+    starts = {
+        "weekly": today - timedelta(days=(today.weekday() + 1) % 7),
+        "monthly": today.replace(day=1),
+        "yearly": today.replace(month=1, day=1),
+    }
+    return {name: int(datetime.combine(d, dtime.min, tzinfo=zone).timestamp()) for name, d in starts.items()}
+
+
+def rain_totals(conn: sqlite3.Connection, station: str, zone: ZoneInfo, ts: float) -> dict[str, float | None]:
+    """Rain that fell this calendar week, month and year (local time), up to `ts`.
+
+    Summed from the stored history (live and backfilled readings alike), so the figures
+    do not depend on the console's own counters, which only start counting when the
+    console is set up and can be reset or set by hand. None when the period has no data.
+    """
+    out = {}
+    for name, start in rain_period_starts(ts, zone).items():
+        row = conn.execute(
+            "SELECT SUM(rain_in) AS rain, COUNT(*) AS hours FROM hourly "
+            "WHERE station_id = ? AND hour_start >= ? AND hour_start <= ?",
+            (station, start, ts),
+        ).fetchone()
+        out[name] = round(row["rain"], 2) if row["hours"] else None
+    return out
 
 
 # ---------------------------------------------------------------- ranges and history

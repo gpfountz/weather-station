@@ -28,7 +28,7 @@ tests/
 
 `http://<nas>:8091/` (behind Caddy as `weatherstationweb.home.pfountz.com`). Three views:
 
-- **Now**: temperature, feels like, dew point, humidity, wind compass with gust, pressure and 3 hour trend, rain (rate, day, week, month, year, total), UV and solar. Refreshes every 10 seconds. Indoor and second-sensor readings are stored but never shown.
+- **Now**: temperature, feels like, dew point, humidity, wind compass with gust, pressure and 3 hour trend, rain (rate, day, week, month, year, total; week, month and year are calendar periods in local time, Sunday-start weeks, summed from the stored history), UV and solar. Refreshes every 10 seconds. Indoor and second-sensor readings are stored but never shown.
 - **History**: charts for 24 h, 3 d, 5 d, 7 d, 14 d, 1 month, 3 months, 6 months, 1 year, 2 years, all, or a custom date range, with a CSV download of the same range. Up to 3 days shows one point per minute, up to 7 days 5 minute averages, up to 45 days hourly summaries, beyond that daily summaries.
 - **Records**: hottest, coldest, wettest day, strongest gust, pressure and UV extremes for this month, this year and all time, and a daily table by month.
 
