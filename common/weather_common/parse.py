@@ -61,6 +61,7 @@ class Upload:
     ts: int  # UTC epoch seconds
     values: dict[str, float | None]
     raw_masked: str  # the query string with the password replaced
+    ts_adjusted: bool = False  # dateutc was too far from arrival, so the arrival time was used
 
 
 def mask_password(raw_query: str) -> str:
@@ -91,8 +92,11 @@ def _parse_dateutc(text: str | None, received_at: float) -> int:
     return int(received_at)
 
 
-def parse_upload(raw_query: str, received_at: float) -> Upload:
-    """Parse the query string of an upload. Raises BadUpload when it has no station ID."""
+def parse_upload(raw_query: str, received_at: float, max_skew_s: float | None = None) -> Upload:
+    """Parse the query string of an upload. Raises BadUpload when it has no station ID.
+
+    With `max_skew_s`, a dateutc further than that from `received_at` (a console with a wrong
+    clock) is ignored and the arrival time is used instead."""
     pairs = parse_qsl(raw_query, keep_blank_values=True)
     params = {key.lower(): value for key, value in pairs}
 
@@ -104,9 +108,12 @@ def parse_upload(raw_query: str, received_at: float) -> Upload:
     for name in WEATHER_FIELDS:
         values[name] = _to_float(params[name]) if name in params else None
 
+    ts = _parse_dateutc(params.get("dateutc"), received_at)
+    adjusted = max_skew_s is not None and abs(ts - received_at) > max_skew_s
     return Upload(
         station_id=station_id,
-        ts=_parse_dateutc(params.get("dateutc"), received_at),
+        ts=int(received_at) if adjusted else ts,
+        ts_adjusted=adjusted,
         values=values,
         raw_masked=mask_password(raw_query),
     )

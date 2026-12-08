@@ -58,6 +58,16 @@ class Config:
     # are left out of the overall /health result.
     local_only_stations: tuple[str, ...] = ("TEST",)
 
+    # Stations the receiver accepts. Empty means any station ID is accepted and registered on
+    # first upload. Set it to lock the receiver down to the listed IDs.
+    allowed_stations: tuple[str, ...] = ()
+    # Most stations the receiver will register; uploads from further new IDs are refused.
+    max_stations: int = 10
+    # A dateutc further than this from the arrival time is ignored; the arrival time is used.
+    max_clock_skew_s: float = 86400.0
+    # A Weather Underground worker with nothing to send for this long is stopped (it restarts on demand).
+    wu_idle_timeout_s: float = 600.0
+
     # Raw request text is cleared after this many years; parsed readings are kept.
     raw_retention_years: float = 3.0
 
@@ -65,11 +75,17 @@ class Config:
     timezone: str = "America/New_York"
     snapshot_after_hour: int = 2
     snapshots_to_keep: int = 7
+    # /health/snapshot fails when the newest snapshot is older than this many hours.
+    snapshot_max_age_h: float = 36.0
 
     # Web page.
     web_host: str = "0.0.0.0"
     web_port: int = 8091
     hide_test_station: bool = False
+    # One history response holds at most this many points; finer resolutions are coarsened to fit.
+    max_history_points: int = 20000
+    # The same limit for a CSV export, which is streamed, so it can be larger.
+    max_export_points: int = 250000
 
     extra: dict[str, Any] = field(default_factory=dict, compare=False)
 
@@ -125,8 +141,9 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     values: dict[str, Any] = dict(flat)
     if "data_dir" in values:
         values["data_dir"] = Path(values["data_dir"])
-    if "local_only_stations" in values:
-        values["local_only_stations"] = tuple(values["local_only_stations"])
+    for name in ("local_only_stations", "allowed_stations"):
+        if name in values:
+            values[name] = tuple(values[name])
 
     env_dir = os.environ.get("WS_DATA_DIR")
     if env_dir:
@@ -135,4 +152,6 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     cfg = Config(**values)
     if cfg.wu_scheme not in ("http", "https"):
         raise ValueError("wu_scheme must be 'http' or 'https'")
+    if cfg.max_stations < 1 or cfg.max_history_points < 100 or cfg.max_export_points < 100:
+        raise ValueError("max_stations must be at least 1 and the point limits at least 100")
     return cfg

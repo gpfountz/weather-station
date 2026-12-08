@@ -142,3 +142,140 @@ def test_read_only_connection_cannot_write(tmp_path, conn):
     ro = db.connect(tmp_path / "w.sqlite3", read_only=True)
     with pytest.raises(sqlite3.OperationalError):
         ro.execute("DELETE FROM stations")
+
+
+def test_rebuild_works_day_by_day_and_clears_stale_rows(conn):
+    base = 1_800_000_000 - 1_800_000_000 % 86400
+    for i in range(0, 4 * 24 * 60, 7):
+        put(conn, f"ID=K1&tempf={50 + i % 9}&dailyrainin={(i % 1440) / 5000}", base + i * 60)
+    conn.execute("INSERT INTO stations (id, display_name, first_seen, last_seen) VALUES ('GONE', 'GONE', 0, 0)")
+    conn.execute("INSERT INTO hourly (station_id, hour_start, n) VALUES ('GONE', ?, 1)", (base,))
+    conn.execute("INSERT INTO hourly (station_id, hour_start, n) VALUES ('K1', ?, 1)", (base - 7200,))
+    conn.commit()
+
+    good = [tuple(r) for r in conn.execute("SELECT * FROM hourly WHERE station_id = 'K1' AND hour_start >= ? ORDER BY hour_start", (base,))]
+    assert db.rebuild_hourly(conn) == len(range(0, 4 * 24 * 60, 7))
+    after = [tuple(r) for r in conn.execute("SELECT * FROM hourly ORDER BY station_id, hour_start")]
+    rebuilt = [r for r in after if r[0] == "K1"]
+    assert len(rebuilt) == len(good)
+    for a, b in zip(good, rebuilt):
+        assert [round(x, 9) if isinstance(x, float) else x for x in a] == [round(x, 9) if isinstance(x, float) else x for x in b]
+    assert not any(r[0] == "GONE" for r in after)
+    assert all(r[1] >= base for r in after)
+
+
+def test_snapshot_removes_a_partial_file_left_by_a_dead_run(conn, tmp_path):
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    (backups / "weather-20261201.sqlite3.partial").write_bytes(b"junk")
+    db.snapshot(conn, backups, "20261202", keep=7)
+    assert [p.name for p in backups.iterdir()] == ["weather-20261202.sqlite3"]
+
+
+def test_a_reading_stored_twice_is_ignored_and_counted_once(conn):
+    assert put(conn, "ID=K1&tempf=50&dailyrainin=0.1", 1_800_000_000) is True
+    assert put(conn, "ID=K1&tempf=99&dailyrainin=0.1", 1_800_000_000) is False
+    assert conn.execute("SELECT COUNT(*), MAX(tempf) FROM readings").fetchone()[:] == (1, 50.0)
+    h = conn.execute("SELECT n, temp_sum FROM hourly").fetchone()
+    assert (h["n"], h["temp_sum"]) == (1, 50.0)
+    # a different source at the same time is a different reading
+    put(conn, "ID=K1&tempf=60", 1_800_000_000, source="wu-history")
+    assert conn.execute("SELECT COUNT(*) FROM readings").fetchone()[0] == 2
+
+
+def test_replaying_the_fallback_twice_does_not_double_count(conn, tmp_path):
+    path = tmp_path / "fb.jsonl"
+    up = parse_upload("ID=K1&tempf=50&dateutc=now", 1_800_000_000)
+    db.write_fallback(path, up, 1_800_000_000)
+    first = path.read_text()
+    assert db.replay_fallback(conn, path) == 1
+    path.write_text(first)  # as if the first run had been interrupted before the rename
+    assert db.replay_fallback(conn, path) == 1
+    assert conn.execute("SELECT COUNT(*) FROM readings").fetchone()[0] == 1
+    assert conn.execute("SELECT n FROM hourly").fetchone()[0] == 1
+
+
+def test_unreadable_fallback_lines_are_kept_aside(conn, tmp_path):
+    path = tmp_path / "fb.jsonl"
+    up = parse_upload("ID=K1&tempf=50&dateutc=now", 1_800_000_000)
+    db.write_fallback(path, up, 1_800_000_000)
+    with path.open("a") as f:
+        f.write("not json\n")
+    assert db.replay_fallback(conn, path) == 1
+    assert any(p.name.startswith("fb.jsonl.unreadable-") for p in tmp_path.iterdir())
+
+
+def _version_1_database(tmp_path, duplicates=True):
+    """A database as the first release left it: schema version 1, no unique index."""
+    c = db.connect(tmp_path / "old.sqlite3")
+    c.executescript(db.SCHEMA)
+    c.execute("PRAGMA user_version=1")
+    base = 1_800_000_000 - 1_800_000_000 % 3600
+    for i in range(5):
+        put_old(c, base + i * 60, 50 + i)
+        if duplicates and i in (1, 3):
+            put_old(c, base + i * 60, 99)  # a second copy, which the migration must drop
+    c.commit()
+    return c, base
+
+
+def put_old(c, ts, temp):
+    """Store a reading the way version 1 did, with no duplicate check."""
+    c.execute("INSERT OR IGNORE INTO stations (id, display_name, first_seen, last_seen) VALUES ('K1', 'K1', ?, ?)", (ts, ts))
+    cols = ", ".join(db.WEATHER_FIELDS)
+    values = [temp if name == "tempf" else None for name in db.WEATHER_FIELDS]
+    c.execute(
+        f"INSERT INTO readings (station_id, ts, received_at, source, rain_delta_in, {cols}) "
+        f"VALUES ('K1', ?, ?, 'live', 0, {', '.join('?' * len(db.WEATHER_FIELDS))})",
+        (ts, ts, *values),
+    )
+    c.execute(db._HOURLY_UPSERT, db.hourly_row("K1", ts, {"tempf": temp}, 0.0))
+
+
+def test_migration_keeps_the_first_copy_rebuilds_summaries_and_snapshots_first(tmp_path):
+    c, base = _version_1_database(tmp_path)
+    assert c.execute("SELECT n FROM hourly").fetchone()[0] == 7  # the duplicates were counted
+    db.init_db(c, tmp_path / "backups")
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+    temps = [r[0] for r in c.execute("SELECT tempf FROM readings ORDER BY ts")]
+    assert temps == [50, 51, 52, 53, 54]  # the first copy of each
+    h = c.execute("SELECT n, temp_sum FROM hourly").fetchone()
+    assert (h["n"], h["temp_sum"]) == (5, 260.0)
+    with pytest.raises(sqlite3.IntegrityError):
+        c.execute("INSERT INTO readings (station_id, ts, received_at, source) VALUES ('K1', ?, 0, 'live')", (base,))
+    pre = list((tmp_path / "backups").glob("premigrate-v2-*.sqlite3"))
+    assert len(pre) == 1
+    old = sqlite3.connect(pre[0])
+    assert old.execute("SELECT COUNT(*) FROM readings").fetchone()[0] == 7  # as it was before
+    assert old.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+def test_a_failed_migration_changes_nothing(tmp_path, monkeypatch):
+    c, _ = _version_1_database(tmp_path)
+
+    def boom(conn):
+        conn.execute("DELETE FROM readings")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(db, "MIGRATIONS", [(2, "test", boom)])
+    monkeypatch.setattr(db, "SCHEMA_VERSION", 2)
+    with pytest.raises(RuntimeError):
+        db.init_db(c)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert c.execute("SELECT COUNT(*) FROM readings").fetchone()[0] == 7
+
+
+def test_a_new_database_needs_no_snapshot_and_is_current(tmp_path):
+    c = db.connect(tmp_path / "new.sqlite3")
+    db.init_db(c, tmp_path / "backups")
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+    assert not (tmp_path / "backups").exists()
+    db.init_db(c, tmp_path / "backups")  # idempotent
+
+
+def test_a_database_from_a_newer_release_is_refused(tmp_path):
+    c = db.connect(tmp_path / "future.sqlite3")
+    db.init_db(c)
+    c.execute(f"PRAGMA user_version={db.SCHEMA_VERSION + 1}")
+    with pytest.raises(RuntimeError, match="newer"):
+        db.init_db(c)

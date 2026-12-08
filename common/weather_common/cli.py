@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cfg = load_config(args.config)
     conn = db.connect(cfg.db_path)
-    db.init_db(conn)
+    db.init_db(conn, cfg.backup_dir)
 
     if args.command == "rebuild-hourly":
         print(f"rebuilt hourly summaries from {db.rebuild_hourly(conn, args.station)} readings")

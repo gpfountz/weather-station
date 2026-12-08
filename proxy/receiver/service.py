@@ -14,20 +14,25 @@
 
 """The receiver's queues and background workers.
 
-An upload is acknowledged at once. It is then put on two independent FIFO queues:
-one worker writes to SQLite, and one worker per station forwards to Weather
-Underground. A failed item is retried every few seconds until its retry window,
-counted from the moment it arrived, has passed. Then a failed forward is logged and
-dropped, and a failed database write goes to a fallback file for later replay.
+An upload is acknowledged at once, from memory: nothing on the request path touches
+SQLite. It is then put on two independent FIFO queues: one worker writes to SQLite,
+and one worker per station forwards to Weather Underground. A small persister thread
+saves each pending forward to the wu_queue table so a restart does not lose it.
+
+A failed item is retried every few seconds until its retry window, counted from the
+moment it arrived, has passed. Then a failed forward is logged and dropped. A database
+write that fails for a temporary reason (busy, locked, I/O) is retried the same way; a
+write that can never succeed goes to a fallback file at once, for later replay.
 """
 
 from __future__ import annotations
 
 import logging
 import queue
+import sqlite3
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -39,6 +44,22 @@ from .forward import send_to_wu
 from .state import HealthState
 
 log = logging.getLogger(__name__)
+
+# Errors that mean "this reading can never be stored", as opposed to a busy or broken database.
+_PERMANENT_SQLITE = (sqlite3.IntegrityError, sqlite3.DataError, sqlite3.ProgrammingError, sqlite3.NotSupportedError)
+
+# After the drain deadline, how long shutdown waits for the database worker to finish the
+# reading it is writing before it gives up and saves the rest to the fallback file.
+FINISH_GRACE_S = 8.0
+# How long after a failed maintenance run the next attempt is made.
+MAINTENANCE_RETRY_S = 3600.0
+
+
+def is_transient(exc: BaseException) -> bool:
+    """True for errors worth retrying: the database is busy, locked, unreachable or failing I/O."""
+    if isinstance(exc, OSError):
+        return True
+    return isinstance(exc, sqlite3.Error) and not isinstance(exc, _PERMANENT_SQLITE)
 
 
 @dataclass
@@ -55,6 +76,9 @@ class WuItem:
     path: str
     raw_query: str
     t0: float
+    received_at: float = 0.0
+    done: bool = False  # delivered or dropped; guarded by `lock`
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
 
 class Receiver:
@@ -62,39 +86,57 @@ class Receiver:
         self.cfg = cfg
         self.state = HealthState()
         self.stop = threading.Event()
+        self._abandon = threading.Event()  # shutdown ran out of time; the database worker must stop now
 
         self._db_queue: queue.Queue[DbItem] = queue.Queue()
+        self._persist_queue: queue.Queue[WuItem] = queue.Queue()
         self._wu_queues: dict[str, queue.Queue[WuItem]] = {}
         self._wu_threads: dict[str, threading.Thread] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # guards _wu_queues and _wu_threads
+        self._refused: set[str] = set()  # station IDs already logged as refused
 
-        self._conn = db.connect(cfg.db_path, shared=True)
-        db.init_db(self._conn)
-        self.state.seed_last_upload(db.last_seen_map(self._conn))
-        self.state.db_ok()
+        conn = db.connect(cfg.db_path)
+        try:
+            db.init_db(conn, cfg.backup_dir)
+            self.state.seed_last_upload(db.last_seen_map(conn))
+            self.state.seed_snapshot(db.newest_snapshot_time(cfg.backup_dir))
+            pending = db.pending_wu(conn)
+            self.state.db_ok()
+            self._restore_pending_forwards(conn, pending)
+        finally:
+            conn.close()
 
-        self._threads = [
-            threading.Thread(target=self._db_loop, name="db-worker", daemon=True),
-            threading.Thread(target=self._maintenance_loop, name="maintenance", daemon=True),
-        ]
-        self._restore_pending_forwards()
-        for thread in self._threads:
+        self._db_thread = threading.Thread(target=self._db_loop, name="db-worker", daemon=True)
+        self._persist_thread = threading.Thread(target=self._persist_loop, name="wu-persist", daemon=True)
+        self._maintenance_thread = threading.Thread(target=self._maintenance_loop, name="maintenance", daemon=True)
+        for thread in (self._db_thread, self._persist_thread, self._maintenance_thread):
             thread.start()
 
     # ---- intake -----------------------------------------------------------------
 
+    def refusal(self, station_id: str) -> str | None:
+        """Why uploads from this station are refused, or None when they are accepted."""
+        if self.cfg.allowed_stations and station_id not in self.cfg.allowed_stations:
+            reason = "station is not in allowed_stations"
+        elif not self.state.has_room_for(station_id, self.cfg.max_stations):
+            reason = f"already {self.cfg.max_stations} stations registered (max_stations)"
+        else:
+            return None
+        if station_id not in self._refused and len(self._refused) < 1000:
+            self._refused.add(station_id)
+            log.warning("refusing uploads from %s: %s", station_id, reason)
+        return reason
+
     def submit(self, upload: Upload, path: str, raw_query: str, received_at: float) -> None:
-        """Queue an upload. Never blocks on the database or on Weather Underground."""
+        """Queue an upload. Touches memory only, so it never waits on the database or on
+        Weather Underground."""
         self.state.note_upload(upload.station_id, received_at)
         t0 = time.monotonic()
         if not self.cfg.is_local_only(upload.station_id):
+            item = WuItem(None, upload.station_id, path, raw_query, t0, received_at)
             with self._lock:
-                row_id = None
-                try:
-                    row_id = db.enqueue_wu(self._conn, upload.station_id, received_at, path, raw_query)
-                except Exception:
-                    log.exception("could not persist forward for %s; keeping it in memory only", upload.station_id)
-                self._wu_queue(upload.station_id).put(WuItem(row_id, upload.station_id, path, raw_query, t0))
+                self._wu_queue(upload.station_id).put(item)
+            self._persist_queue.put(item)
         self._db_queue.put(DbItem(upload, received_at, t0))
 
     def _wu_queue(self, station_id: str) -> queue.Queue[WuItem]:
@@ -107,24 +149,73 @@ class Receiver:
             thread.start()
         return q
 
-    def _restore_pending_forwards(self) -> None:
-        pending = db.pending_wu(self._conn)
+    def _restore_pending_forwards(self, conn: sqlite3.Connection, pending: list[sqlite3.Row]) -> None:
+        """Re-queue forwards left from before a restart. A forward older than the retry window
+        is dropped and logged: it would reach Weather Underground stamped "now", long after the
+        reading was taken."""
         if not pending:
             return
-        log.info("restoring %d forward(s) left from before the restart", len(pending))
+        now = time.time()
+        kept = stale = 0
         with self._lock:
             for row in pending:
+                age = max(0.0, now - row["received_at"])
                 if self.cfg.is_local_only(row["station_id"]):
-                    db.delete_wu(self._conn, row["id"])
-                    continue
-                item = WuItem(row["id"], row["station_id"], row["path"], row["raw_query"], time.monotonic())
-                self._wu_queue(row["station_id"]).put(item)
+                    db.delete_wu(conn, row["id"])
+                elif age > self.cfg.retry_window_s:
+                    log.error(
+                        "dropping a forward for %s left from before the restart: it is %.0f s old, past the %.0f s window",
+                        row["station_id"], age, self.cfg.retry_window_s,
+                    )
+                    db.delete_wu(conn, row["id"])
+                    stale += 1
+                else:
+                    # Keep timing the retry window from when the reading arrived.
+                    item = WuItem(row["id"], row["station_id"], row["path"], row["raw_query"],
+                                  time.monotonic() - age, row["received_at"])
+                    self._wu_queue(row["station_id"]).put(item)
+                    kept += 1
+        log.info("restart: %d forward(s) restored, %d stale one(s) dropped", kept, stale)
+
+    # ---- saving pending forwards ------------------------------------------------
+
+    def _persist_loop(self) -> None:
+        conn = None
+        while True:
+            try:
+                item = self._persist_queue.get(timeout=0.5)
+            except queue.Empty:
+                if self.stop.is_set():
+                    break
+                continue
+            conn = self._persist(item, conn)
+        if conn is not None:
+            conn.close()
+
+    def _persist(self, item: WuItem, conn):
+        """Save one pending forward, unless it has already been delivered or dropped."""
+        with item.lock:
+            if item.done:
+                return conn
+            try:
+                if conn is None:
+                    conn = db.connect(self.cfg.db_path)
+                item.row_id = db.enqueue_wu(conn, item.station_id, item.received_at, item.path, item.raw_query)
+            except Exception:
+                log.exception("could not persist forward for %s; keeping it in memory only", item.station_id)
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                conn = None
+        return conn
 
     # ---- database worker ----------------------------------------------------------
 
     def _db_loop(self) -> None:
         conn = None
-        while True:
+        while not self._abandon.is_set():
             try:
                 item = self._db_queue.get(timeout=0.5)
             except queue.Empty:
@@ -136,7 +227,6 @@ class Receiver:
             conn.close()
 
     def _process_db(self, item: DbItem, conn):
-        error = ""
         while True:
             try:
                 if conn is None:
@@ -153,23 +243,32 @@ class Receiver:
                     except Exception:
                         pass
                 conn = None
+                if not is_transient(exc):
+                    # Retrying cannot help, and the database itself is fine, so health is untouched.
+                    log.error("reading could not be stored, saving it to the fallback file: %s", error)
+                    self._save_fallback(item)
+                    return conn
 
             elapsed = time.monotonic() - item.t0
             if self.stop.is_set() or elapsed + self.cfg.retry_interval_s > self.cfg.retry_window_s:
                 log.error("database write failed after %.0f s, saving to the fallback file: %s", elapsed, error)
-                try:
-                    db.write_fallback(self.cfg.fallback_path, item.upload, item.received_at)
-                except OSError:
-                    log.exception("fallback file write failed; this reading is lost")
+                self._save_fallback(item)
                 self.state.db_fail(error)
                 return conn
             log.warning("database write failed, retrying: %s", error)
             self.stop.wait(self.cfg.retry_interval_s)
 
+    def _save_fallback(self, item: DbItem) -> None:
+        try:
+            db.write_fallback(self.cfg.fallback_path, item.upload, item.received_at)
+        except OSError:
+            log.exception("fallback file write failed; this reading is lost")
+
     # ---- Weather Underground workers ------------------------------------------------
 
     def _wu_loop(self, station_id: str, q: queue.Queue[WuItem]) -> None:
         conn = db.connect(self.cfg.db_path)
+        idle_since = time.monotonic()
         try:
             while True:
                 try:
@@ -177,12 +276,27 @@ class Receiver:
                 except queue.Empty:
                     if self.stop.is_set():
                         break
+                    if time.monotonic() - idle_since > self.cfg.wu_idle_timeout_s and self._retire_wu_worker(station_id, q):
+                        break
                     continue
                 if self.stop.is_set():
                     break  # the row stays in wu_queue and is sent after the restart
                 self._process_wu(item, conn)
+                idle_since = time.monotonic()
         finally:
             conn.close()
+
+    def _retire_wu_worker(self, station_id: str, q: queue.Queue[WuItem]) -> bool:
+        """Remove an idle worker's queue. submit() puts items under the same lock, so an item
+        can never be left in a queue nobody reads. Returns False if one just arrived."""
+        with self._lock:
+            if not q.empty():
+                return False
+            if self._wu_queues.get(station_id) is q:
+                del self._wu_queues[station_id]
+                self._wu_threads.pop(station_id, None)
+        log.info("stopped the idle forwarding worker for %s", station_id)
+        return True
 
     def _process_wu(self, item: WuItem, conn) -> None:
         while True:
@@ -207,57 +321,86 @@ class Receiver:
 
     @staticmethod
     def _finish_wu(item: WuItem, conn) -> None:
-        if item.row_id is None:
+        """Mark a forward delivered or dropped and remove its saved row, if it has one yet."""
+        with item.lock:
+            item.done = True
+            row_id = item.row_id
+        if row_id is None:
             return
         try:
-            db.delete_wu(conn, item.row_id)
+            db.delete_wu(conn, row_id)
         except Exception:
-            log.exception("could not remove delivered forward %s from the queue table", item.row_id)
+            log.exception("could not remove delivered forward %s from the queue table", row_id)
 
     # ---- nightly maintenance ----------------------------------------------------------
 
     def _maintenance_loop(self) -> None:
         zone = ZoneInfo(self.cfg.timezone)
         last_done = None
+        retry_at = 0.0
         while not self.stop.wait(60):
             now = datetime.now(zone)
             if now.hour < self.cfg.snapshot_after_hour or last_done == now.date():
                 continue
-            self.run_maintenance(now.strftime("%Y%m%d"))
-            last_done = now.date()
+            if time.monotonic() < retry_at:
+                continue
+            if self.run_maintenance(now.strftime("%Y%m%d")):
+                last_done = now.date()
+            else:
+                retry_at = time.monotonic() + MAINTENANCE_RETRY_S
+                log.error("nightly maintenance failed; trying again in %.0f min", MAINTENANCE_RETRY_S / 60)
 
-    def run_maintenance(self, stamp: str) -> None:
-        """Snapshot the database, then clear raw request text past its retention."""
+    def run_maintenance(self, stamp: str) -> bool:
+        """Snapshot the database, then clear raw request text past its retention.
+        Returns True when the snapshot was written."""
         try:
             conn = db.connect(self.cfg.db_path)
             try:
                 path = db.snapshot(conn, self.cfg.backup_dir, stamp, self.cfg.snapshots_to_keep)
+                self.state.snapshot_ok()
                 log.info("wrote snapshot %s", path.name)
                 cleared = db.clear_old_raw(conn, time.time(), self.cfg.raw_retention_years)
                 if cleared:
                     log.info("cleared raw request text from %d old readings", cleared)
             finally:
                 conn.close()
-        except Exception:
+            return True
+        except Exception as exc:
             log.exception("nightly maintenance failed")
+            self.state.snapshot_fail(f"{type(exc).__name__}: {exc}")
+            return False
 
     # ---- shutdown --------------------------------------------------------------------
 
     def shutdown(self, timeout: float | None = None) -> None:
-        """Stop the workers. The database queue is drained first, up to `timeout` seconds;
-        unsent forwards stay in the wu_queue table for the next start."""
+        """Stop the workers without losing a reading.
+
+        The database worker drains its queue first, up to `timeout` seconds. If it is still
+        busy then, it is told to stop after the reading it is writing, and given a short grace
+        to finish that one. Whatever is left in the queue goes to the fallback file. Unsent
+        forwards stay in the wu_queue table for the next start.
+        """
         timeout = self.cfg.drain_timeout_s if timeout is None else timeout
         self.stop.set()
         deadline = time.monotonic() + timeout
-        for thread in [*self._threads, *self._wu_threads.values()]:
+        self._db_thread.join(max(0.0, deadline - time.monotonic()))
+        if self._db_thread.is_alive():
+            log.error("the database queue did not drain in %.0f s; finishing the current reading", timeout)
+            self._abandon.set()
+            self._db_thread.join(FINISH_GRACE_S)
+            if self._db_thread.is_alive():
+                log.error("the database worker is still busy; the reading it holds may be lost")
+        with self._lock:
+            wu_threads = list(self._wu_threads.values())
+        for thread in [self._persist_thread, self._maintenance_thread, *wu_threads]:
             thread.join(max(0.0, deadline - time.monotonic()))
-        leftover = self._db_queue.qsize()
-        if leftover:
-            log.error("%d reading(s) were still queued at shutdown; saving them to the fallback file", leftover)
-            while True:
-                try:
-                    item = self._db_queue.get_nowait()
-                except queue.Empty:
-                    break
-                db.write_fallback(self.cfg.fallback_path, item.upload, item.received_at)
-        self._conn.close()
+        if not self._db_thread.is_alive():
+            leftover = self._db_queue.qsize()
+            if leftover:
+                log.error("%d reading(s) were still queued at shutdown; saving them to the fallback file", leftover)
+                while True:
+                    try:
+                        item = self._db_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    self._save_fallback(item)

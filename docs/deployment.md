@@ -84,6 +84,14 @@ sudo docker exec weather-station-proxy python -m weather_common.cli snapshot
 
 `replay-fallback` stores readings that could not be written during a database failure (`data/fallback/db_failed.jsonl`).
 
+## Schema changes and rolling back
+
+The database records its schema version (`PRAGMA user_version`). When a release needs a newer schema, the receiver upgrades the database at startup, each step in its own transaction. If the database holds readings, it first writes `data/backups/premigrate-vN-<time>.sqlite3` (these are not pruned automatically).
+
+A rollback that crosses a migration is not just an image swap: the older release refuses to start against a newer schema ("database schema N is newer than this code"). To go back, stop the receiver, copy the `premigrate-vN-*` snapshot over `data/weather.sqlite3` (delete the `-wal` and `-shm` files next to it), then roll back the image. Readings received after the migration are lost in that case, so prefer fixing forward.
+
+`python -m weather_common.cli replay-fallback` is safe to repeat: readings already stored are skipped. Unreadable lines are kept in a `.unreadable-<time>` file.
+
 ## What lives where
 
 | Path | Contents |
