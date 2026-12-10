@@ -328,8 +328,8 @@ const CHARTS = [
   { id: "wind", name: "Wind", unit: " mph", zero: true, span: 5, series: [{ key: "wind", label: "Average", color: "--c2" }, { key: "gust", label: "Gust", color: "--c4" }] },
   { id: "dir", name: "Direction", unit: "°", digits: 0, series: [{ key: "dir", label: "From", color: "--c3", kind: "dots" }], min: 0, max: 360, fixed: true,
     fmt: (v) => `${compassPoint(v)} ${Math.round(v)}°`, yfmt: (v) => ({ 0: "N", 360: "N" })[v] ?? "" },
-  { id: "baro", name: "Pressure", unit: " inHg", digits: 2, span: 0.1, series: [{ key: "baro", label: "Pressure", color: "--c5" }] },
   { id: "rain", name: "Rain", unit: " in", digits: 2, zero: true, span: 0.1, series: [{ key: "rain", label: "Running total", color: "--c1", kind: "cum" }, { key: "rain", label: "Interval", color: "--c2", kind: "bars" }] },
+  { id: "baro", name: "Pressure", unit: " inHg", digits: 2, span: 0.1, series: [{ key: "baro", label: "Pressure", color: "--c5" }] },
   { id: "solar", name: "Solar", unit: " W/m²", digits: 0, zero: true, span: 100, series: [{ key: "solar", label: "Solar", color: "--c5" }] },
   { id: "uv", name: "UV index", unit: "", digits: 0, zero: true, span: 2, series: [{ key: "uv", label: "UV", color: "--c4" }] },
 ];
@@ -545,10 +545,11 @@ async function loadHistory() {
 }
 
 // ---------------------------------------------------------------- records and daily table
-// The unit sits in the row name, so the three value columns fit on a phone.
+// The unit sits in the row name, so the three value columns fit on a phone. Rows run temperature, wind,
+// rain ("rain_total" marks where the period's rain total goes), pressure, UV.
 const RECORD_ROWS = [
   ["hottest", "Hottest", (v) => `${num(v)}°`, true], ["coldest", "Coldest", (v) => `${num(v)}°`, true],
-  ["wettest_day", "Wettest day, in", (v) => num(v, 2), false], ["strongest_gust", "Strongest gust, mph", (v) => num(v), true],
+  ["strongest_gust", "Strongest gust, mph", (v) => num(v), true], ["wettest_day", "Wettest day, in", (v) => num(v, 2), false], "rain_total",
   ["highest_pressure", "High pressure, inHg", (v) => num(v, 2), false], ["lowest_pressure", "Low pressure, inHg", (v) => num(v, 2), false],
   ["highest_uv", "Highest UV", (v) => num(v, 0), false],
 ];
@@ -585,12 +586,16 @@ async function showRecords(sid) {
   if (sid !== state.station) return;
   // One table: a row per record, a column per period, with the date under each value.
   const head = `<thead><tr><th><span class="sr">Record</span></th>${SCOPES.map(([, label]) => `<th>${label}</th>`).join("")}</tr></thead>`;
-  const rows = RECORD_ROWS.map(([key, name, f, withTime]) => `<tr><td>${name}</td>${SCOPES.map(([scope]) => {
-    const e = rec[scope][key];
-    return e ? `<td>${f(e.value)}<small>${whenLabel(e, withTime)}</small></td>` : "<td>--</td>";
-  }).join("")}</tr>`).join("");
   const rain = `<tr><td>Rain total, in</td>${SCOPES.map(([scope]) => `<td>${num(rec[scope].rain_total, 2)}<small>${rec[scope].days} days</small></td>`).join("")}</tr>`;
-  $("records").innerHTML = `<caption class="sr">Records for this month, this year and all time</caption>${head}<tbody>${rows}${rain}</tbody>`;
+  const rows = RECORD_ROWS.map((row) => {
+    if (row === "rain_total") return rain;
+    const [key, name, f, withTime] = row;
+    return `<tr><td>${name}</td>${SCOPES.map(([scope]) => {
+      const e = rec[scope][key];
+      return e ? `<td>${f(e.value)}<small>${whenLabel(e, withTime)}</small></td>` : "<td>--</td>";
+    }).join("")}</tr>`;
+  }).join("");
+  $("records").innerHTML = `<caption class="sr">Records for this month, this year and all time</caption>${head}<tbody>${rows}</tbody>`;
   await loadDaily($("month").value || undefined);
 }
 // The daily summary. On phones it starts with the first week and the main columns; "Show all" opens the rest.
@@ -600,10 +605,10 @@ async function loadDaily(month) {
   sel.innerHTML = d.months.map((m) => `<option value="${m}"${m === d.month ? " selected" : ""}>${monthLabel(m)}</option>`).join("");
   const short = (iso) => fmtDate(Date.parse(`${iso}T12:00:00Z`) / 1000, { month: "short", day: "numeric", timeZone: "UTC" });
   const rows = d.days.slice().reverse().map((r) =>
-    `<tr><td>${short(r.day)}</td><td>${num(r.high)}</td><td>${num(r.low)}</td><td class="opt">${num(r.avg)}</td><td>${num(r.rain, 2)}</td><td>${num(r.gust)}</td>`
-    + `<td class="opt">${num(r.wind_avg)}</td><td class="opt">${num(r.baro_lo, 2)}–${num(r.baro_hi, 2)}</td><td class="opt">${num(r.uv_max, 0)}</td></tr>`).join("");
-  $("daily").innerHTML = `<caption class="sr">Daily summary for ${monthLabel(d.month)}</caption><thead><tr><th>Day</th><th>High °F</th><th>Low °F</th><th class="opt">Avg °F</th><th>Rain in</th>`
-    + `<th>Gust mph</th><th class="opt">Wind mph</th><th class="opt">Baro inHg</th><th class="opt">UV</th></tr></thead><tbody>${rows}</tbody>`;
+    `<tr><td>${short(r.day)}</td><td>${num(r.high)}</td><td>${num(r.low)}</td><td class="opt">${num(r.avg)}</td><td>${num(r.gust)}</td>`
+    + `<td class="opt">${num(r.wind_avg)}</td><td>${num(r.rain, 2)}</td><td class="opt">${num(r.baro_lo, 2)}–${num(r.baro_hi, 2)}</td><td class="opt">${num(r.uv_max, 0)}</td></tr>`).join("");
+  $("daily").innerHTML = `<caption class="sr">Daily summary for ${monthLabel(d.month)}</caption><thead><tr><th>Day</th><th>High °F</th><th>Low °F</th><th class="opt">Avg °F</th>`
+    + `<th>Gust mph</th><th class="opt">Wind mph</th><th>Rain in</th><th class="opt">Baro inHg</th><th class="opt">UV</th></tr></thead><tbody>${rows}</tbody>`;
   $("daily-more").textContent = `Show all ${d.days.length} days, with average temperature, wind, pressure and UV`;
 }
 $("month").addEventListener("change", () => loadDaily($("month").value));
