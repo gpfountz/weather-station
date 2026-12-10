@@ -16,7 +16,8 @@
 
 An upload is acknowledged at once, from memory: nothing on the request path touches
 SQLite. It is then put on two independent FIFO queues: one worker writes to SQLite,
-and one worker per station forwards to Weather Underground. A small persister thread
+keeping one row per station and minute, and one worker per station forwards to Weather
+Underground, at most one upload per wu_min_interval_s. A small persister thread
 saves each pending forward to the wu_queue table so a restart does not lose it.
 
 A failed item is retried every few seconds until its retry window, counted from the
@@ -53,6 +54,10 @@ _PERMANENT_SQLITE = (sqlite3.IntegrityError, sqlite3.DataError, sqlite3.Programm
 FINISH_GRACE_S = 8.0
 # How long after a failed maintenance run the next attempt is made.
 MAINTENANCE_RETRY_S = 3600.0
+# While the database queue is idle, minute rows whose minute ended this long ago are closed
+# (added to the hourly summaries), checked at most every CLOSE_EVERY_S.
+CLOSE_GRACE_S = 5.0
+CLOSE_EVERY_S = 10.0
 
 
 def is_transient(exc: BaseException) -> bool:
@@ -94,6 +99,8 @@ class Receiver:
         self._wu_threads: dict[str, threading.Thread] = {}
         self._lock = threading.Lock()  # guards _wu_queues and _wu_threads
         self._refused: set[str] = set()  # station IDs already logged as refused
+        # Monotonic arrival time of the last upload queued for Weather Underground, per station.
+        self._last_forward: dict[str, float] = {}
 
         conn = db.connect(cfg.db_path)
         try:
@@ -133,11 +140,23 @@ class Receiver:
         self.state.note_upload(upload.station_id, received_at)
         t0 = time.monotonic()
         if not self.cfg.is_local_only(upload.station_id):
-            item = WuItem(None, upload.station_id, path, raw_query, t0, received_at)
             with self._lock:
-                self._wu_queue(upload.station_id).put(item)
-            self._persist_queue.put(item)
+                item = None
+                if self._forward_due(upload.station_id, t0):
+                    self._last_forward[upload.station_id] = t0
+                    item = WuItem(None, upload.station_id, path, raw_query, t0, received_at)
+                    self._wu_queue(upload.station_id).put(item)
+            if item is not None:
+                self._persist_queue.put(item)
         self._db_queue.put(DbItem(upload, received_at, t0))
+
+    def _forward_due(self, station_id: str, t0: float) -> bool:
+        """True when this upload should go to Weather Underground: at least wu_min_interval_s
+        since the last one forwarded for the station. The rest are stored but not forwarded,
+        so a console that uploads every 16 s still reaches Weather Underground about once a
+        minute. Hold self._lock."""
+        last = self._last_forward.get(station_id)
+        return last is None or t0 - last >= self.cfg.wu_min_interval_s
 
     def _wu_queue(self, station_id: str) -> queue.Queue[WuItem]:
         """The forward queue for a station, starting its worker on first use. Hold self._lock."""
@@ -174,6 +193,7 @@ class Receiver:
                     item = WuItem(row["id"], row["station_id"], row["path"], row["raw_query"],
                                   time.monotonic() - age, row["received_at"])
                     self._wu_queue(row["station_id"]).put(item)
+                    self._last_forward[row["station_id"]] = max(item.t0, self._last_forward.get(row["station_id"], item.t0))
                     kept += 1
         log.info("restart: %d forward(s) restored, %d stale one(s) dropped", kept, stale)
 
@@ -215,23 +235,46 @@ class Receiver:
 
     def _db_loop(self) -> None:
         conn = None
+        next_close = 0.0
         while not self._abandon.is_set():
             try:
                 item = self._db_queue.get(timeout=0.5)
             except queue.Empty:
                 if self.stop.is_set():
                     break
+                if time.monotonic() >= next_close:
+                    next_close = time.monotonic() + CLOSE_EVERY_S
+                    conn = self._close_finished_minutes(conn)
                 continue
             conn = self._process_db(item, conn)
         if conn is not None:
             conn.close()
+
+    def _close_finished_minutes(self, conn):
+        """Add minute rows whose minute is over to the hourly summaries. A station that stops
+        uploading would otherwise leave its last minute open. A failure is retried on the next
+        idle pass; the rows stay open meanwhile and nothing is lost."""
+        now = time.time() - CLOSE_GRACE_S
+        try:
+            if conn is None:
+                conn = db.connect(self.cfg.db_path)
+            db.close_minutes(conn, int(now - now % 60))
+        except Exception as exc:
+            log.warning("could not close finished minutes, will retry: %s: %s", type(exc).__name__, exc)
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    log.debug("closing the failed database connection also failed", exc_info=True)
+            conn = None
+        return conn
 
     def _process_db(self, item: DbItem, conn):
         while True:
             try:
                 if conn is None:
                     conn = db.connect(self.cfg.db_path)
-                if db.ingest_reading(conn, item.upload, item.received_at):
+                if db.ingest_live(conn, item.upload, item.received_at):
                     log.info("registered new station %s", item.upload.station_id)
                 self.state.db_ok()
                 return conn

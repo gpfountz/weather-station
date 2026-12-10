@@ -37,8 +37,10 @@ from .layout import BASE_SCHEMA_VERSION, HOURLY_COLUMNS, HOURLY_METRICS, SCHEMA
 from .maintenance import clear_old_raw, newest_snapshot_time, snapshot
 from .migrations import MIGRATIONS, SCHEMA_VERSION, init_db
 from .readings import (
+    close_minutes,
     delete_station_data,
     first_live_ts,
+    ingest_live,
     ingest_reading,
     insert_readings_bulk,
     last_seen_map,
@@ -56,12 +58,14 @@ __all__ = [
     "_HOURLY_UPSERT",
     "backfill_days",
     "clear_old_raw",
+    "close_minutes",
     "connect",
     "delete_station_data",
     "delete_wu",
     "enqueue_wu",
     "first_live_ts",
     "hourly_row",
+    "ingest_live",
     "ingest_reading",
     "init_db",
     "insert_readings_bulk",

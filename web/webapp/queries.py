@@ -64,8 +64,10 @@ def list_stations(conn: sqlite3.Connection, local_only: Collection[str] = (), hi
     return out
 
 
-def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None,
-            max_points: int | None = None) -> dict | None:
+def live(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None) -> dict | None:
+    """The newest reading with today's ranges and the 3-hour pressure change: everything on the
+    Now view that changes from one upload to the next. Cheap enough to poll every few seconds;
+    current() adds the slower 30-day ranges and rain totals."""
     now = time.time() if now is None else now
     row = conn.execute("SELECT * FROM readings WHERE station_id = ? ORDER BY ts DESC LIMIT 1", (station,)).fetchone()
     if row is None:
@@ -82,12 +84,6 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "ORDER BY ABS(ts - ?) LIMIT 1",
         (station, ts - 10800 - 600, ts - 10800 + 600, ts - 10800),
     ).fetchone()
-    span = conn.execute(
-        "SELECT MIN(temp_min) AS lo, MAX(temp_max) AS hi, MAX(gust_max) AS gust, MAX(solar_max) AS solar FROM hourly "
-        "WHERE station_id = ? AND hour_start >= ? AND hour_start <= ?",
-        (station, ts - 30 * 86400, ts),
-    ).fetchone()
-    wet_days = [d["rain"] for d in daily_summaries(conn, station, zone, ts - 30 * 86400, ts) if d["rain"] is not None]
     change = row["baromin"] - earlier["baromin"] if earlier and row["baromin"] is not None else None
     wind = row["windspeedmph"]
     return {
@@ -110,8 +106,6 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "pressure": row["baromin"],
         "pressure_change_3h": _r(change, 3),
         "pressure_trend": pressure_trend(change),
-        "range_30d": {"temp_lo": span["lo"], "temp_hi": span["hi"], "gust_max": span["gust"], "solar_max": span["solar"],
-                      "rain_day_max": max(wet_days, default=None)},
         "temp_high_today": day["hi"],
         "humidity_high_today": day["hum_hi"],
         "humidity_low_today": day["hum_lo"],
@@ -120,11 +114,30 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
         "rain_daily": row["dailyrainin"],
-        **{f"rain_{name}": total for name, total in rain_totals(conn, station, zone, now, max_points).items()},
         "rain_total": row["totalrainin"],
         "uv": row["uv"],
         "solar": row["solarradiation"],
     }
+
+
+def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None,
+            max_points: int | None = None) -> dict | None:
+    """live() plus the 30-day ranges behind the tile bars and the weekly, monthly and yearly rain."""
+    now = time.time() if now is None else now
+    out = live(conn, station, zone, now)
+    if out is None:
+        return None
+    ts = out["ts"]
+    span = conn.execute(
+        "SELECT MIN(temp_min) AS lo, MAX(temp_max) AS hi, MAX(gust_max) AS gust, MAX(solar_max) AS solar FROM hourly "
+        "WHERE station_id = ? AND hour_start >= ? AND hour_start <= ?",
+        (station, ts - 30 * 86400, ts),
+    ).fetchone()
+    wet_days = [d["rain"] for d in daily_summaries(conn, station, zone, ts - 30 * 86400, ts) if d["rain"] is not None]
+    out["range_30d"] = {"temp_lo": span["lo"], "temp_hi": span["hi"], "gust_max": span["gust"],
+                        "solar_max": span["solar"], "rain_day_max": max(wet_days, default=None)}
+    out.update({f"rain_{name}": total for name, total in rain_totals(conn, station, zone, now, max_points).items()})
+    return out
 
 
 RAIN_TOTAL_RANGES = {"weekly": "7d", "monthly": "30d", "yearly": "1y"}

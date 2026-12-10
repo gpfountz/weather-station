@@ -32,6 +32,10 @@ allowed_stations = []
 max_stations = 10
 # A dateutc more than this many seconds from the arrival time is ignored (arrival time is used).
 max_clock_skew_s = 86400
+# At most one upload per station is forwarded to Weather Underground in this many seconds.
+# The console can upload more often (every 16 s); the uploads in between are stored, not
+# forwarded. 0 forwards every upload.
+wu_min_interval_s = 60
 # A Weather Underground worker with nothing to send for this long is stopped.
 wu_idle_timeout_s = 600
 

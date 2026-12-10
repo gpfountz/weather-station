@@ -48,6 +48,22 @@ sudo ./scripts/rollback.sh --only proxy
 
 This swaps images only; the clone stays on the newer commit, so the next deploy builds `main` again. The last 5 images are kept (`sudo docker images weather-station-proxy`). If the release included a **database migration**, an older receiver will refuse to start ("database schema N is newer than this code"); restore the pre-migration snapshot first (next section).
 
+## Console upload interval
+
+The console's outdoor sensors report every 16 s, so that is the useful upload interval. The receiver stores one row per minute and forwards at most one upload a minute to Weather Underground, whatever the interval.
+
+1. Deploy the release that has `wu_min_interval_s` first. Shortening the interval on an older release would forward every upload to Weather Underground.
+2. In the awnet app: Weather Server, Customized, set the upload interval to 16 seconds and save.
+3. Check: the page's "Updated" time moves every 16 s or so, and the station's Weather Underground page still updates about once a minute. To see the minute rows:
+
+   ```
+   sudo docker exec weather-station-proxy python -c "from weather_common import db; c = db.connect('/data/weather.sqlite3', read_only=True); print(*[tuple(r) for r in c.execute(\"SELECT datetime(ts, 'unixepoch'), samples FROM readings WHERE source = 'live' ORDER BY ts DESC LIMIT 5\")], sep='\n')"
+   ```
+
+   One row a minute, `samples` about 4.
+
+To go back, set the interval to 60 seconds; nothing else changes.
+
 ## Restoring the database from a snapshot
 
 Snapshots: `data/backups/weather-YYYYMMDD.sqlite3` (nightly after 2 AM New York time, newest 7 kept) and `data/backups/premigrate-vN-*.sqlite3` (taken before a migration, never pruned). Hyper Backup also copies `/docker` to the second DiskStation at 3:00 AM.
@@ -135,6 +151,7 @@ Edit `config/config.toml` (all optional, the defaults are shown in `config.examp
 | `retry_window_s`, `retry_interval_s`, `attempt_timeout_s` | retry window for database writes and forwards (300 s, 5 s, 10 s) |
 | `console_silence_s` | how long before `/health/console` fails (300 s) |
 | `snapshot_after_hour`, `snapshots_to_keep`, `snapshot_max_age_h` | nightly snapshot timing, retention and alert age |
+| `wu_min_interval_s` | at most one upload per station is forwarded to Weather Underground in this many seconds (60); 0 forwards every upload |
 | `wu_idle_timeout_s` | an idle forwarding worker stops after this long (600 s) |
 | `max_history_points`, `max_export_points` | size limits on history and CSV responses (20000, 250000) |
 | `local_only_stations`, `hide_test_station` | stations never forwarded (`TEST`), and whether the page hides them |

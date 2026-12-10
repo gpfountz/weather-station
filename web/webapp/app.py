@@ -137,6 +137,17 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(404, "no readings yet")
         return reply(data)
 
+    @app.get("/api/live")
+    def api_live(station: str | None = None):
+        conn = open_db()
+        try:
+            data = queries.live(conn, visible(conn, station), zone)
+        finally:
+            conn.close()
+        if data is None:
+            raise HTTPException(404, "no readings yet")
+        return reply(data)
+
     def load_history(conn, station, range_, start, end, res):
         try:
             first, last = queries.resolve_range(conn, station, range_, start, end, zone)

@@ -87,6 +87,7 @@ REBUILD_CHUNK_S = 86400
 def rebuild_hourly(conn: sqlite3.Connection, station_id: str | None = None) -> int:
     """Recompute the hourly summaries from the stored readings. Returns readings processed.
 
+    Live minute rows that are still open are left out; they are added when their minute closes.
     Works one UTC day at a time, each in its own short transaction, so the receiver's
     writes are never held up for long. Hourly rows are per UTC hour, so a day is self-contained.
     """
@@ -108,7 +109,7 @@ def rebuild_hourly(conn: sqlite3.Connection, station_id: str | None = None) -> i
                              (sid, start, end))
                 for row in conn.execute(
                     f"SELECT station_id, ts, rain_delta_in, {', '.join(WEATHER_FIELDS)} "
-                    "FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? ORDER BY ts, id",
+                    "FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? AND hourly_done = 1 ORDER BY ts, id",
                     (sid, start, end),
                 ).fetchall():
                     values = {name: row[name] for name in WEATHER_FIELDS}

@@ -65,6 +65,9 @@ class Config:
     max_stations: int = 10
     # A dateutc further than this from the arrival time is ignored; the arrival time is used.
     max_clock_skew_s: float = 86400.0
+    # At most one upload per station is forwarded to Weather Underground in this many seconds;
+    # the uploads in between are stored but not forwarded. 0 forwards every upload.
+    wu_min_interval_s: float = 60.0
     # A Weather Underground worker with nothing to send for this long is stopped (it restarts on demand).
     wu_idle_timeout_s: float = 600.0
 
@@ -153,6 +156,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     cfg = Config(**values)
     if cfg.wu_scheme not in ("http", "https"):
         raise ValueError("wu_scheme must be 'http' or 'https'")
+    if cfg.wu_min_interval_s < 0:
+        raise ValueError("wu_min_interval_s must not be negative")
     if cfg.max_stations < 1 or cfg.max_history_points < 100 or cfg.max_export_points < 100:
         raise ValueError("max_stations must be at least 1 and the point limits at least 100")
     return cfg
