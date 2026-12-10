@@ -10,6 +10,7 @@ const store = {
 const state = { zone: "America/New_York", station: null, view: "now", range: "24h", from: "", to: "", history: null, stale: 300 };
 const RANGES = ["24h", "3d", "5d", "7d", "14d", "30d", "3m", "6m", "1y", "2y", "all", "custom"];
 const RANGE_LABEL = { "24h": "24 h", "3d": "3 d", "5d": "5 d", "7d": "7 d", "14d": "14 d", "30d": "1 month", "3m": "3 months", "6m": "6 months", "1y": "1 year", "2y": "2 years", all: "All", custom: "Custom" };
+const RANGE_TITLE = { "24h": "Last 24 hours", "3d": "Last 3 days", "5d": "Last 5 days", "7d": "Last 7 days", "14d": "Last 14 days", "30d": "Last month", "3m": "Last 3 months", "6m": "Last 6 months", "1y": "Last year", "2y": "Last 2 years", all: "All history", custom: "Custom range" };
 const RES_NAME = { minute: "one reading per minute", "5min": "5 minute averages", hour: "hourly summaries", day: "daily summaries" };
 
 // ---------------------------------------------------------------- formatting
@@ -138,8 +139,9 @@ function gradient(min, max, stops, hard) {
   for (let i = 0; i <= n; i++) parts.push(`rgb(${colorAt(stops, min + ((max - min) * i) / n).join(",")}) ${((i / n) * 100).toFixed(1)}%`);
   return `linear-gradient(to right, ${parts.join(", ")})`;
 }
-/* spec: {min, max, stops, hard, value, labels:[left, middle, right], band:{lo,hi,dashed} or bands:[...], gust, trend, label}
-   The bar is a rounded gradient with a triangle above it at the current value. */
+/* spec: {min, max, stops, hard, value, fill, band:{lo,hi,dashed} or bands:[...], label}
+   A thin gradient bar with a marker at the current value and an outline for today's range. The scale is
+   in the label, which is also the hover text. */
 function drawGauge(id, spec) {
   const host = $(id);
   if (spec.value === null || spec.value === undefined) { host.hidden = true; return; }
@@ -147,16 +149,12 @@ function drawGauge(id, spec) {
   const at = pct(spec.value, spec.min, spec.max);
   const band = (spec.bands || (spec.band ? [spec.band] : [])).filter((b) => b.lo !== null && b.lo !== undefined && b.hi !== null && b.hi !== undefined)
     .map((b) => `<i class="g-band${b.dashed ? " dashed" : ""}" style="left:${pct(b.lo, spec.min, spec.max)}%;width:${Math.max(1.5, pct(b.hi, spec.min, spec.max) - pct(b.lo, spec.min, spec.max))}%"></i>`).join("");
-  const gust = spec.gust === null || spec.gust === undefined ? "" : `<i class="g-gust" style="left:${pct(spec.gust, spec.min, spec.max)}%"></i>`;
-  const trend = spec.trend ? `<b class="g-trend${at > 82 ? " flip" : ""}" style="left:${at}%">${spec.trend}</b>` : "";
   host.setAttribute("role", "img");
   host.setAttribute("aria-label", spec.label);
-  const bar = spec.fill
-    ? `<div class="g-marks"><i class="g-tri" style="left:${at}%"></i></div><div class="g-bar g-track"><i class="g-fill" style="width:${at}%;background:${gradient(spec.min, spec.max, spec.stops, spec.hard)};background-size:${at ? (10000 / at).toFixed(1) : 100}% 100%"></i></div>`
-    : `<div class="g-marks"><i class="g-tri" style="left:${at}%"></i>${trend}</div>`
-      + `<div class="g-bar" style="background:${gradient(spec.min, spec.max, spec.stops, spec.hard)}">${band}${gust}</div>`;
-  host.innerHTML = bar
-    + `<div class="g-labels"><span>${spec.labels[0]}</span><span>${spec.labels[1]}</span><span>${spec.labels[2]}</span></div>`;
+  host.title = spec.label;
+  host.innerHTML = spec.fill
+    ? `<div class="g-bar g-track"><i class="g-fill" style="width:${at}%;background:${gradient(spec.min, spec.max, spec.stops, spec.hard)};background-size:${at ? (10000 / at).toFixed(1) : 100}% 100%"></i><i class="g-mk" style="left:${at}%"></i></div>`
+    : `<div class="g-bar" style="background:${gradient(spec.min, spec.max, spec.stops, spec.hard)}">${band}<i class="g-mk" style="left:${at}%"></i></div>`;
 }
 
 const TEMP_STOPS = [[32, "#2f6fe4"], [46, "#4fc0a8"], [62, "#f2c94c"], [78, "#f08a3c"], [90, "#e0392f"]];
@@ -172,61 +170,76 @@ function drawGauges(c) {
   lo = Math.floor(lo); hi = Math.ceil(hi);
   if (hi - lo < 20) { const mid = (hi + lo) / 2; lo = Math.floor(mid - 10); hi = Math.ceil(mid + 10); }
   drawGauge("g-temp", { min: lo, max: hi, stops: TEMP_STOPS, value: c.temp, band: { lo: c.temp_low_today, hi: c.temp_high_today },
-    labels: [`${lo}\u00b0`, "outline = today", `${hi}\u00b0`], label: `Temperature ${num(c.temp)} degrees on a scale from ${lo} to ${hi}, the 30 day range; the outline is today's low to high` });
+    label: `Temperature ${num(c.temp)} degrees on a scale from ${lo} to ${hi}, the 30 day range; the outline is today's low to high` });
   drawGauge("g-hum", { min: 0, max: 100, stops: [[0, "#d8b988"], [45, "#5cb85c"], [100, "#3a86d8"]], value: c.humidity,
     band: { lo: c.humidity_low_today, hi: c.humidity_high_today },
-    labels: ["Dry", "outline = today", "Humid"], label: `Humidity ${num(c.humidity, 0)} percent; the outline is today's range` });
+    label: `Humidity ${num(c.humidity, 0)} percent on a scale from 0 (dry) to 100 (humid); the outline is today's range` });
   // Dew point: fixed 0 to 80 F, coloured by how the air feels (comfortable at 50-60, oppressive above 70).
   drawGauge("g-dew", { min: 0, max: 80, value: c.dew_point, band: { lo: c.dew_point_low_today, hi: c.dew_point_high_today },
     stops: [[0, "#d8b988"], [40, "#c9c27a"], [50, "#5cb85c"], [60, "#5cb85c"], [65, "#f2c94c"], [70, "#f08a3c"], [80, "#c0392b"]],
-    labels: ["Dry", "outline = today", "Oppressive"], label: `Dew point ${num(c.dew_point)} degrees on a scale from 0 to 80; comfortable at 50 to 60, oppressive above 70` });
+    label: `Dew point ${num(c.dew_point)} degrees on a scale from 0 to 80; comfortable at 50 to 60, oppressive above 70` });
   const top = Math.max(20, Math.ceil(r.gust_max || 0), Math.ceil(c.gust || 0));
   // Speed and gust get separate bars on the same scale, so they can be compared by eye.
   drawGauge("g-wind", { min: 0, max: top, stops: WIND_STOPS, value: c.wind, band: { lo: c.wind_min_today, hi: c.wind_max_today },
-    labels: ["0", "outline = today", `${top} mph`], label: `Wind ${num(c.wind)} miles per hour on a scale from 0 to ${top}` });
+    label: `Wind ${num(c.wind)} miles per hour on a scale from 0 to ${top}, the 30 day top gust; the outline is today's range` });
   drawGauge("g-gust", { min: 0, max: top, stops: WIND_STOPS, value: c.gust, band: { lo: c.gust_min_today, hi: c.gust_today },
-    labels: ["0", "outline = today", `${top} mph`], label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}` });
+    label: `Gust ${num(c.gust)} miles per hour on a scale from 0 to ${top}, the 30 day top gust; the outline is today's range` });
   // Rain rate: fixed 0 to 2 in/h, light to dark blue. Daily total: 0 to the wettest day of the last 30 days (at least 0.5 in).
   drawGauge("g-rainrate", { min: 0, max: 2, stops: [[0, "#bfe3f7"], [0.3, "#5aaee6"], [1, "#2f6fe4"], [2, "#14308f"]], value: c.rain_rate,
-    labels: ["Light", "Moderate", "Heavy"], label: `Rain rate ${num(c.rain_rate, 2)} inches per hour on a scale from 0 to 2` });
+    label: `Rain rate ${num(c.rain_rate, 2)} inches per hour on a scale from 0 to 2 (light, moderate, heavy)` });
   const wet = Math.max(0.5, Math.ceil((r.rain_day_max || 0) * 10) / 10, Math.ceil((c.rain_daily || 0) * 10) / 10);
   drawGauge("g-rainday", { min: 0, max: wet, stops: [[0, "#bfe3f7"], [wet, "#2f6fe4"]], value: c.rain_daily, fill: true,
-    labels: ["0", "today", `${num(wet, 1)} in`], label: `Rain today ${num(c.rain_daily, 2)} inches on a scale from 0 to ${num(wet, 1)}, the wettest day in 30 days` });
+    label: `Rain today ${num(c.rain_daily, 2)} inches on a scale from 0 to ${num(wet, 1)}, the wettest day in 30 days` });
   drawGauge("g-baro", { min: 28.5, max: 31, stops: [[28.5, "#7b4fc4"], [29.75, "#9aa3ad"], [31, "#f2c94c"]], value: c.pressure,
-    trend: TREND_ARROW[c.pressure_trend], labels: ["Stormy", "Change", "Fair"], label: `Pressure ${num(c.pressure, 2)} inches, ${c.pressure_trend || "no trend"}` });
-  drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, labels: ["0", "", "11+"], label: `UV index ${num(c.uv, 0)}` });
+    label: `Pressure ${num(c.pressure, 2)} inches on a scale from 28.5 (stormy) to 31 (fair)` });
+  drawGauge("g-uv", { min: 0, max: 12, stops: UV_BANDS, hard: true, value: c.uv, label: `UV index ${num(c.uv, 0)} on a scale from 0 to 11 and above` });
   // Solar radiation: 0 to the 30 day peak (at least 300), so winter readings are not squashed against zero.
   const sun = Math.max(300, Math.ceil((r.solar_max || 0) / 50) * 50, Math.ceil((c.solar || 0) / 50) * 50);
   drawGauge("g-solar", { min: 0, max: sun, stops: [[0, "#4a5a7a"], [0.25 * sun, "#8fb4e8"], [0.5 * sun, "#f2c94c"], [sun, "#f08a3c"]], value: c.solar,
-    labels: ["0", "30 day peak", `${sun}`], label: `Solar radiation ${num(c.solar, 0)} watts per square metre on a scale from 0 to ${sun}` });
+    label: `Solar radiation ${num(c.solar, 0)} watts per square metre on a scale from 0 to ${sun}` });
 }
 
 const TREND = { rising: "Rising", falling: "Falling", steady: "Steady" };
+const uvLevel = (v) => (v === null || v === undefined ? "--" : v < 3 ? "Low" : v < 6 ? "Moderate" : v < 8 ? "High" : v < 11 ? "Very high" : "Extreme");
+const span = (lo, hi, d = 1, unit = "") => (lo === null || lo === undefined || hi === null || hi === undefined ? "--" : `${num(lo, d)}–${num(hi, d)}${unit}`);
+// "Updated 4:13 PM" for a reading from today, with the date for anything older.
+function updatedText(ts) {
+  const day = (t) => fmtDate(t, { year: "numeric", month: "numeric", day: "numeric" });
+  return `Updated ${day(ts) === day(Date.now() / 1000) ? fmtDate(ts, { hour: "numeric", minute: "2-digit" }) : fmtFull(ts)}`;
+}
 function renderCurrent(c) {
   $("t-temp").textContent = num(c.temp);
-  $("t-feels").textContent = `${num(c.feels_like)} °F`;
-  $("t-hi").textContent = `${num(c.temp_high_today)} °F`;
-  $("t-lo").textContent = `${num(c.temp_low_today)} °F`;
+  $("t-feels").textContent = `${num(c.feels_like)}°`;
+  $("t-hi").textContent = `${num(c.temp_high_today)}°`;
+  $("t-lo").textContent = `${num(c.temp_low_today)}°`;
   $("t-hum").textContent = num(c.humidity, 0);
-  $("t-dew").textContent = `${num(c.dew_point)} °F`;
+  $("t-humday").textContent = span(c.humidity_low_today, c.humidity_high_today, 0, "%");
+  $("t-dew").textContent = num(c.dew_point);
+  $("t-dewday").textContent = span(c.dew_point_low_today, c.dew_point_high_today, 1, "°");
   $("t-wind").textContent = num(c.wind);
   $("t-dir").textContent = c.wind_dir === null ? "--" : `From the ${c.wind_compass} (${num(c.wind_dir, 0)}°)`;
   $("t-gust").textContent = `${num(c.gust)} mph`;
   $("t-windmax").textContent = `${num(c.wind_max_today)} mph`;
   $("t-gustmax").textContent = `${num(c.gust_today)} mph`;
+  $("t-gust30").textContent = `${num((c.range_30d || {}).gust_max)} mph`;
   drawCompass(c.wind_dir);
   $("t-baro").textContent = num(c.pressure, 2);
+  $("t-arrow").textContent = TREND_ARROW[c.pressure_trend] || "";
   $("t-trend").textContent = TREND[c.pressure_trend] || "--";
   const ch = c.pressure_change_3h;
-  $("t-trendv").textContent = ch === null ? "--" : `${ch > 0 ? "+" : ""}${ch.toFixed(2)} inHg`;
+  $("t-trendv").textContent = ch === null || ch === undefined ? "--" : `${ch > 0 ? "+" : ""}${ch.toFixed(2)} inHg`;
   $("t-rainday").textContent = num(c.rain_daily, 2);
   $("t-rainrate").textContent = `${num(c.rain_rate, 2)} in/h`;
   $("t-rainweek").textContent = `${num(c.rain_weekly, 2)} in`;
   $("t-rainmonth").textContent = `${num(c.rain_monthly, 2)} in`;
   $("t-rainyear").textContent = `${num(c.rain_yearly, 2)} in`;
+  $("t-raintotal").textContent = `${num(c.rain_total, 2)} in`;
   $("t-uv").textContent = num(c.uv, 0);
-  $("t-solar").textContent = `${num(c.solar, 0)} W/m²`;
-  $("updated").textContent = `Updated ${fmtFull(c.ts)}`;
+  $("t-uvlevel").textContent = uvLevel(c.uv);
+  $("t-solar").textContent = num(c.solar, 0);
+  const peak = (c.range_30d || {}).solar_max;
+  $("t-solar30").textContent = peak === null || peak === undefined ? "--" : `${num(peak, 0)} W/m²`;
+  $("updated").textContent = updatedText(c.ts);
   drawGauges(c);
   showBanner(c.stale ? `No reading from this station for ${ago(c.age_seconds).replace(" ago", "")}. The figures below are the last ones received.` : "");
 }
@@ -265,33 +278,31 @@ async function loadLive() {
 }
 
 // ---------------------------------------------------------------- charts
+/* History is one stack of narrow charts on a shared time axis. Moving the pointer over any of them moves
+   one cursor across all of them, and each row's label shows its values at that time (the newest values
+   when the pointer is away). */
 const SVG = "http://www.w3.org/2000/svg";
-function niceTicks(lo, hi, count = 5) {
-  if (lo === hi) { lo -= 1; hi += 1; }
-  const raw = (hi - lo) / count, mag = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
-  const start = Math.floor(lo / step) * step, ticks = [];
-  for (let v = start; v <= hi + step * 0.999; v += step) ticks.push(+v.toPrecision(12));
-  return ticks;
-}
-function timeTicks(t0, t1, res) {
+const POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+const compassPoint = (deg) => POINTS[Math.round(deg / 22.5) % 16];
+function timeTicks(t0, t1) {
   const span = t1 - t0, out = [];
-  const stepHours = span <= 2 * 86400 ? (span <= 86400 ? 3 : 6) : 0;
+  const stepHours = span <= 2 * 86400 ? (span <= 86400 ? 4 : 8) : 0;
   if (stepHours) {
-    const first = Math.ceil(t0 / (stepHours * 3600)) * stepHours * 3600;
-    for (let t = first; t <= t1; t += stepHours * 3600) out.push(t);
-    return out.map((t) => ({ t, label: fmtDate(t, { hour: "numeric" }) }));
+    // Whole local hours: step through UTC hours and keep the ones whose local hour is a multiple of the step.
+    for (let t = Math.ceil(t0 / 3600) * 3600; t <= t1; t += 3600) {
+      if (Number(fmtDate(t, { hour: "numeric", hourCycle: "h23" })) % stepHours === 0) out.push({ t, label: fmtDate(t, { hour: "numeric" }) });
+    }
+    return out;
   }
-  const days = span / 86400, every = days <= 8 ? 1 : days <= 20 ? 2 : days <= 45 ? 5 : days <= 200 ? 30 : days <= 800 ? 91 : 365;
+  const days = span / 86400, every = days <= 8 ? 1 : days <= 20 ? 3 : days <= 45 ? 7 : days <= 200 ? 30 : days <= 800 ? 91 : 365;
   const first = Math.ceil(t0 / 86400) * 86400;
   let last = -1e9;
   for (let t = first; t <= t1; t += 86400) {
-    const d = new Date(t * 1000);
-    const keep = every <= 5 ? Math.round((t - first) / 86400) % every === 0
+    const keep = every <= 7 ? Math.round((t - first) / 86400) % every === 0
       : every === 30 ? fmtDate(t, { day: "numeric" }) === "1"
       : every === 91 ? fmtDate(t, { day: "numeric" }) === "1" && ["1", "4", "7", "10"].includes(fmtDate(t, { month: "numeric" }))
       : fmtDate(t, { day: "numeric", month: "numeric" }) === "1/1";
-    if (keep && t - last > span / 12) {
+    if (keep && t - last > span / 9) {
       out.push({ t, label: every >= 91 ? fmtDate(t, { month: "short", year: "2-digit" }) : fmtDate(t, { month: "short", day: "numeric" }) });
       last = t;
     }
@@ -305,180 +316,189 @@ function el(name, attrs = {}, text) {
   if (text !== undefined) n.textContent = text;
   return n;
 }
-
-/* spec: {title, unit, digits, series:[{key,label,color,kind:'line'|'dots'|'bars'|'cum'}], band:[loKey,hiKey]|null, min, max} */
-function drawChart(host, data, spec) {
-  const W = Math.max(280, Math.round(host.clientWidth || 520)), H = W < 420 ? 220 : 250;
-  const m = { l: 46, r: 12, t: 8, b: 24 };
-  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": spec.title });
-  host.querySelector("svg")?.remove();
-  host.appendChild(svg);
-  const t = data.t, s = data.series;
-  const series = spec.series.map((d) => ({ ...d, vals: d.kind === "cum" ? cumulative(s[d.key]) : s[d.key] }));
-  const keys = series.map((d) => d.vals);
-  if (spec.band && s[spec.band[0]].some((v) => v !== null)) keys.push(s[spec.band[0]], s[spec.band[1]]);
-  let lo = Infinity, hi = -Infinity;
-  for (const arr of keys) for (const v of arr) if (v !== null) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  if (!isFinite(lo)) {
-    svg.appendChild(el("text", { x: W / 2, y: H / 2, class: "empty" }, "No data in this range"));
-    return;
-  }
-  if (spec.min !== undefined) lo = spec.fixedMax ? spec.min : Math.min(lo, spec.min);
-  if (spec.max !== undefined && spec.fixedMax) hi = spec.max; else if (spec.max !== undefined) hi = Math.max(hi, spec.max);
-  if (spec.zero) lo = Math.min(0, lo);
-  const pad = spec.zero || spec.fixedMax ? 0 : (hi - lo) * 0.06 || 1;
-  const ticks = spec.ticks || niceTicks(lo - pad, hi + pad, 4);
-  const y0 = ticks[0], y1 = ticks[ticks.length - 1];
-  const t0 = data.start, t1 = Math.max(t[t.length - 1] + data.step, t0 + 1);
-  const x = (v) => m.l + ((v - t0) / (t1 - t0)) * (W - m.l - m.r);
-  const y = (v) => m.t + (1 - (v - y0) / (y1 - y0)) * (H - m.t - m.b);
-  const axis = el("g", { class: "axis" });
-  for (const v of ticks) {
-    axis.appendChild(el("line", { class: "grid", x1: m.l, x2: W - m.r, y1: y(v), y2: y(v) }));
-    axis.appendChild(el("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, spec.tickFormat ? spec.tickFormat(v) : String(+v.toFixed(2))));
-  }
-  for (const tk of timeTicks(t0, t1, data.resolution)) {
-    if (tk.t < t0 || tk.t > t1) continue;
-    axis.appendChild(el("line", { class: "grid", x1: x(tk.t), x2: x(tk.t), y1: m.t, y2: H - m.b }));
-    axis.appendChild(el("text", { x: x(tk.t), y: H - 6, "text-anchor": "middle" }, tk.label));
-  }
-  svg.appendChild(axis);
-
-  const gap = data.step * 2.5, plotW = W - m.l - m.r;
-  const segs = (vals) => {
-    const out = [];
-    let cur = [];
-    for (let i = 0; i < t.length; i++) {
-      if (vals[i] === null || (cur.length && t[i] - t[i - 1] > gap)) { if (cur.length) out.push(cur); cur = []; }
-      if (vals[i] !== null) cur.push([x(t[i]), y(vals[i])]);
-    }
-    if (cur.length) out.push(cur);
-    return out;
-  };
-  if (spec.band && s[spec.band[0]].some((v) => v !== null)) {
-    const lo_ = s[spec.band[0]], hi_ = s[spec.band[1]];
-    let d = "";
-    let run = [];
-    const flush = () => {
-      if (run.length) {
-        d += "M" + run.map((i) => `${x(t[i]).toFixed(1)} ${y(hi_[i]).toFixed(1)}`).join("L")
-          + "L" + run.slice().reverse().map((i) => `${x(t[i]).toFixed(1)} ${y(lo_[i]).toFixed(1)}`).join("L") + "Z";
-      }
-      run = [];
-    };
-    for (let i = 0; i < t.length; i++) {
-      if (lo_[i] === null || hi_[i] === null || (run.length && t[i] - t[i - 1] > gap)) flush();
-      if (lo_[i] !== null && hi_[i] !== null) run.push(i);
-    }
-    flush();
-    svg.appendChild(el("path", { d, fill: "var(--band)", stroke: "none" }));
-  }
-  const barW = Math.max(1, Math.min(8, (data.step / (t1 - t0)) * plotW * 0.9));
-  for (const d of series) {
-    if (d.kind === "bars") {
-      let path = "";
-      for (let i = 0; i < t.length; i++) {
-        const v = d.vals[i];
-        if (v === null || v <= 0) continue;
-        path += `M${(x(t[i]) - barW / 2).toFixed(1)} ${y(0).toFixed(1)}V${y(v).toFixed(1)}h${barW.toFixed(1)}V${y(0).toFixed(1)}Z`;
-      }
-      svg.appendChild(el("path", { d: path, fill: `var(${d.color})` }));
-    } else if (d.kind === "dots") {
-      const g = el("g", { fill: `var(${d.color})` });
-      const stride = Math.max(1, Math.floor(t.length / 700));
-      for (let i = 0; i < t.length; i += stride) if (d.vals[i] !== null) g.appendChild(el("circle", { cx: x(t[i]), cy: y(d.vals[i]), r: 1.8 }));
-      svg.appendChild(g);
-    } else {
-      const path = segs(d.vals).map((sg) => (sg.length === 1 ? `M${sg[0][0].toFixed(1)} ${sg[0][1].toFixed(1)}h0.01` : "M" + sg.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join("L"))).join("");
-      svg.appendChild(el("path", { d: path, fill: "none", stroke: `var(${d.color})`, "stroke-width": d.kind === "cum" ? 1.6 : 1.5, "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-dasharray": d.dash || "none" }));
-    }
-  }
-  // hover and touch readout
-  const cross = el("line", { y1: m.t, y2: H - m.b, stroke: "var(--muted)", "stroke-width": 1, visibility: "hidden" });
-  svg.appendChild(cross);
-  const tip = $("tip");
-  const show = (evt) => {
-    const box = svg.getBoundingClientRect();
-    const px = ((evt.clientX - box.left) / box.width) * W;
-    const target = t0 + ((px - m.l) / plotW) * (t1 - t0);
-    let lo_i = 0, hi_i = t.length - 1;
-    while (lo_i < hi_i) { const mid = (lo_i + hi_i) >> 1; if (t[mid] < target) lo_i = mid + 1; else hi_i = mid; }
-    let i = lo_i;
-    if (i > 0 && Math.abs(t[i - 1] - target) < Math.abs(t[i] - target)) i -= 1;
-    if (px < m.l || px > W - m.r || Math.abs(t[i] - target) > data.step * 3) return hide();
-    cross.setAttribute("x1", x(t[i])); cross.setAttribute("x2", x(t[i])); cross.setAttribute("visibility", "visible");
-    let html = `<b>${fmtFull(t[i], data.resolution)}</b>`;
-    for (const d of series) {
-      const v = d.vals[i];
-      html += `<span><span style="color:var(${d.color})">${d.label}</span><span>${v === null ? "--" : v.toFixed(d.digits ?? spec.digits ?? 1)} ${spec.unit}</span></span>`;
-    }
-    if (spec.band && s[spec.band[0]][i] !== null) html += `<span><span>Range</span><span>${s[spec.band[0]][i].toFixed(1)} to ${s[spec.band[1]][i].toFixed(1)}</span></span>`;
-    tip.innerHTML = html;
-    tip.hidden = false;
-    const w = tip.offsetWidth;
-    tip.style.left = `${Math.min(window.innerWidth - w - 8, Math.max(8, evt.clientX + 14))}px`;
-    tip.style.top = `${Math.max(8, evt.clientY - tip.offsetHeight - 10)}px`;
-  };
-  const hide = () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; };
-  svg.addEventListener("pointermove", show);
-  svg.addEventListener("pointerdown", show);
-  svg.addEventListener("pointerleave", hide);
-}
 function cumulative(vals) {
   let sum = 0;
   return vals.map((v) => { if (v !== null) sum += v; return v === null && sum === 0 ? null : +sum.toFixed(4); });
 }
 
+/* Each row: {id, name, unit, digits, series:[{key, label, color, kind:'line'|'dots'|'bars'|'cum', digits}], band, min, max, fixed, zero, fmt} */
 const CHARTS = [
-  { id: "temp", title: "Temperature", unit: "°F", series: [{ key: "temp", label: "Temperature", color: "--c1" }, { key: "dewpt", label: "Dew point", color: "--c2" }], band: ["temp_lo", "temp_hi"] },
-  { id: "humidity", title: "Humidity", unit: "%", digits: 0, series: [{ key: "humidity", label: "Humidity", color: "--c3" }], min: 0, max: 100, fixedMax: true },
-  { id: "wind", title: "Wind speed and gust", unit: "mph", zero: true, series: [{ key: "gust", label: "Gust", color: "--c4" }, { key: "wind", label: "Average", color: "--c2" }] },
-  { id: "dir", title: "Wind direction", unit: "°", digits: 0, series: [{ key: "dir", label: "From", color: "--c3", kind: "dots" }], min: 0, max: 360, fixedMax: true, ticks: [0, 90, 180, 270, 360], tickFormat: (v) => ({ 0: "N", 90: "E", 180: "S", 270: "W", 360: "N" })[v] ?? String(v) },
-  { id: "baro", title: "Pressure", unit: "inHg", digits: 2, series: [{ key: "baro", label: "Pressure", color: "--c5" }] },
-  { id: "rain", title: "Rain", unit: "in", digits: 3, zero: true, series: [{ key: "rain", label: "Per interval", color: "--c2", kind: "bars" }, { key: "rain", label: "Cumulative", color: "--c1", kind: "cum", digits: 2 }] },
-  { id: "solar", title: "Solar radiation", unit: "W/m²", digits: 0, zero: true, series: [{ key: "solar", label: "Solar", color: "--c5" }] },
-  { id: "uv", title: "UV index", unit: "", digits: 1, zero: true, series: [{ key: "uv", label: "UV", color: "--c4" }] },
+  { id: "temp", name: "Temperature", unit: "°", span: 5, series: [{ key: "temp", label: "Temp", color: "--c1" }, { key: "dewpt", label: "Dew", color: "--c2" }], band: ["temp_lo", "temp_hi"] },
+  { id: "humidity", name: "Humidity", unit: "%", digits: 0, series: [{ key: "humidity", label: "Humidity", color: "--c3" }], min: 0, max: 100, fixed: true },
+  { id: "wind", name: "Wind", unit: " mph", zero: true, span: 5, series: [{ key: "wind", label: "Average", color: "--c2" }, { key: "gust", label: "Gust", color: "--c4" }] },
+  { id: "dir", name: "Direction", unit: "°", digits: 0, series: [{ key: "dir", label: "From", color: "--c3", kind: "dots" }], min: 0, max: 360, fixed: true,
+    fmt: (v) => `${compassPoint(v)} ${Math.round(v)}°`, yfmt: (v) => ({ 0: "N", 360: "N" })[v] ?? "" },
+  { id: "baro", name: "Pressure", unit: " inHg", digits: 2, span: 0.1, series: [{ key: "baro", label: "Pressure", color: "--c5" }] },
+  { id: "rain", name: "Rain", unit: " in", digits: 2, zero: true, span: 0.1, series: [{ key: "rain", label: "Running total", color: "--c1", kind: "cum" }, { key: "rain", label: "Interval", color: "--c2", kind: "bars" }] },
+  { id: "solar", name: "Solar", unit: " W/m²", digits: 0, zero: true, span: 100, series: [{ key: "solar", label: "Solar", color: "--c5" }] },
+  { id: "uv", name: "UV index", unit: "", digits: 0, zero: true, span: 2, series: [{ key: "uv", label: "UV", color: "--c4" }] },
 ];
-function legend(spec) {
-  const seen = new Set();
-  return spec.series.filter((d) => !seen.has(d.label) && seen.add(d.label)).map((d) => `<span><i style="background:var(${d.color})"></i>${d.label}</span>`).join("");
-}
+const chartState = { rows: [], index: null };
+
 function buildCharts() {
   const host = $("charts");
-  host.innerHTML = "";
-  for (const spec of CHARTS) {
-    const box = document.createElement("section");
-    box.className = "chart";
-    box.id = `chart-${spec.id}`;
-    box.innerHTML = `<h3>${spec.title}<span class="legend">${legend(spec)}</span></h3>`;
-    host.appendChild(box);
-  }
+  host.innerHTML = CHARTS.map((spec) => `<div class="row" id="row-${spec.id}"><div class="lb" id="lb-${spec.id}"></div><div class="plot"></div></div>`).join("")
+    + '<div class="axis-row" aria-hidden="true"><div></div><div class="plot" id="time-axis"></div></div>';
+  const pick = (evt) => {
+    const plot = host.querySelector(".row .plot"), data = state.history;
+    if (!plot || !data || !data.t.length) return;
+    const box = plot.getBoundingClientRect(), f = (evt.clientX - box.left) / box.width;
+    if (f < 0 || f > 1) return setCursor(null);
+    const { t0, t1 } = chartState, target = t0 + f * (t1 - t0), t = data.t;
+    let lo = 0, hi = t.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (t[mid] < target) lo = mid + 1; else hi = mid; }
+    if (lo > 0 && Math.abs(t[lo - 1] - target) < Math.abs(t[lo] - target)) lo -= 1;
+    setCursor(Math.abs(t[lo] - target) > data.step * 3 ? null : lo);
+  };
+  host.addEventListener("pointermove", pick);
+  host.addEventListener("pointerdown", pick);
+  host.addEventListener("pointerleave", () => setCursor(null));
 }
+
+function seriesValues(spec, data) {
+  return spec.series.map((d) => ({ ...d, vals: d.kind === "cum" ? cumulative(data.series[d.key]) : data.series[d.key] }));
+}
+function latestIndex(vals) {
+  for (let i = vals.length - 1; i >= 0; i--) if (vals[i] !== null) return i;
+  return -1;
+}
+// The row labels: the main value in bold, the others below it, at the cursor or else the newest reading.
+function labelRows() {
+  const data = state.history;
+  for (const row of chartState.rows) {
+    const { spec, series } = row;
+    const fmt = (d, v) => (v === null || v === undefined ? "--" : spec.fmt ? spec.fmt(v) : `${v.toFixed(d.digits ?? spec.digits ?? 1)}${spec.unit}`);
+    const at = (d) => (chartState.index === null ? d.vals[latestIndex(d.vals)] : d.vals[chartState.index]);
+    const [main, ...rest] = series;
+    let html = `<span>${spec.name}</span><b>${fmt(main, at(main))}</b>`;
+    html += rest.map((d) => `<span><i style="background:var(${d.color})"></i>${d.label} ${fmt(d, at(d))}</span>`).join("");
+    if (spec.band && chartState.index !== null && data.series[spec.band[0]]?.[chartState.index] !== null && data.series[spec.band[0]]?.[chartState.index] !== undefined) {
+      html += `<span>Range ${data.series[spec.band[0]][chartState.index].toFixed(1)}–${data.series[spec.band[1]][chartState.index].toFixed(1)}</span>`;
+    }
+    $(`lb-${spec.id}`).innerHTML = html;
+  }
+  const t = data && chartState.index !== null ? data.t[chartState.index] : null;
+  $("cursor-note").textContent = t === null ? "Point at the charts to read any time." : `Cursor: ${fmtFull(t, data.resolution)}.`;
+}
+function setCursor(index) {
+  if (index === chartState.index) return;
+  chartState.index = index;
+  for (const row of chartState.rows) {
+    if (!row.cross) continue;
+    if (index === null) row.cross.setAttribute("visibility", "hidden");
+    else { const x = row.x(state.history.t[index]); row.cross.setAttribute("x1", x); row.cross.setAttribute("x2", x); row.cross.setAttribute("visibility", "visible"); }
+  }
+  labelRows();
+}
+
+function drawRow(host, data, spec, t0, t1) {
+  const plot = host.querySelector(".plot");
+  const W = Math.max(120, Math.round(plot.clientWidth || 400)), H = Math.max(30, Math.round(plot.clientHeight || 60));
+  const pad = { t: 5, b: 4 };
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": spec.name });
+  plot.querySelector("svg")?.remove();
+  plot.appendChild(svg);
+  const t = data.t, s = data.series, series = seriesValues(spec, data);
+  const row = { spec, series, cross: null, x: (v) => ((v - t0) / (t1 - t0)) * W };
+  const keys = series.map((d) => d.vals);
+  const hasBand = spec.band && s[spec.band[0]]?.some((v) => v !== null);
+  if (hasBand) keys.push(s[spec.band[0]], s[spec.band[1]]);
+  let lo = Infinity, hi = -Infinity;
+  for (const arr of keys) for (const v of arr) if (v !== null) { if (v < lo) lo = v; if (v > hi) hi = v; }
+  for (const tk of timeTicks(t0, t1)) svg.appendChild(el("line", { class: "grid", x1: row.x(tk.t), x2: row.x(tk.t), y1: 0, y2: H }));
+  if (!isFinite(lo)) {
+    svg.appendChild(el("text", { x: W / 2, y: H / 2 + 4, class: "empty" }, "No data in this range"));
+    return row;
+  }
+  if (spec.fixed) { lo = spec.min; hi = spec.max; }
+  if (spec.zero) lo = Math.min(0, lo);
+  if (spec.span && hi - lo < spec.span) { if (spec.zero && lo === 0) hi = spec.span; else { const mid = (hi + lo) / 2; lo = mid - spec.span / 2; hi = mid + spec.span / 2; } }
+  if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+  const y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b), x = row.x;
+  svg.appendChild(el("line", { class: "grid", x1: 0, x2: W, y1: y((lo + hi) / 2), y2: y((lo + hi) / 2) }));
+  const gap = data.step * 2.5;
+  const line = (vals) => {
+    let d = "", run = 0;
+    for (let i = 0; i < t.length; i++) {
+      if (vals[i] === null || (run && t[i] - t[i - 1] > gap)) run = 0;
+      if (vals[i] === null) continue;
+      d += `${run ? "L" : "M"}${x(t[i]).toFixed(1)} ${y(vals[i]).toFixed(1)}`;
+      run += 1;
+    }
+    return d;
+  };
+  if (hasBand) {
+    const blo = s[spec.band[0]], bhi = s[spec.band[1]];
+    let d = "", run = [];
+    const flush = () => {
+      if (run.length) d += "M" + run.map((i) => `${x(t[i]).toFixed(1)} ${y(bhi[i]).toFixed(1)}`).join("L") + "L" + run.slice().reverse().map((i) => `${x(t[i]).toFixed(1)} ${y(blo[i]).toFixed(1)}`).join("L") + "Z";
+      run = [];
+    };
+    for (let i = 0; i < t.length; i++) {
+      if (blo[i] === null || bhi[i] === null || (run.length && t[i] - t[i - 1] > gap)) flush();
+      if (blo[i] !== null && bhi[i] !== null) run.push(i);
+    }
+    flush();
+    svg.appendChild(el("path", { d, fill: "var(--band)", stroke: "none" }));
+  }
+  const barW = Math.max(1, Math.min(8, (data.step / (t1 - t0)) * W * 0.9));
+  for (const d of series.slice().reverse()) {
+    if (d.kind === "bars") {
+      let path = "";
+      for (let i = 0; i < t.length; i++) {
+        const v = d.vals[i];
+        if (v !== null && v > 0) path += `M${(x(t[i]) - barW / 2).toFixed(1)} ${y(0).toFixed(1)}V${y(v).toFixed(1)}h${barW.toFixed(1)}V${y(0).toFixed(1)}Z`;
+      }
+      svg.appendChild(el("path", { d: path, fill: `var(${d.color})` }));
+    } else if (d.kind === "dots") {
+      let path = "";
+      const stride = Math.max(1, Math.floor(t.length / 900));
+      for (let i = 0; i < t.length; i += stride) if (d.vals[i] !== null) path += `M${x(t[i]).toFixed(1)} ${y(d.vals[i]).toFixed(1)}h0.01`;
+      svg.appendChild(el("path", { d: path, stroke: `var(${d.color})`, "stroke-width": 2.6, "stroke-linecap": "round", fill: "none" }));
+    } else {
+      svg.appendChild(el("path", { d: line(d.vals), fill: "none", stroke: `var(${d.color})`, "stroke-width": 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    }
+  }
+  // The row's scale, small, at its top and bottom edges.
+  const yl = (v) => (spec.yfmt ? spec.yfmt(v) : `${+v.toFixed(spec.digits ?? 1)}`);
+  svg.appendChild(el("text", { class: "yl", x: 3, y: 11 }, yl(hi)));
+  svg.appendChild(el("text", { class: "yl", x: 3, y: H - 3 }, yl(lo)));
+  row.cross = el("line", { class: "cross", y1: 0, y2: H, visibility: "hidden" });
+  svg.appendChild(row.cross);
+  return row;
+}
+
 function renderCharts() {
   const data = state.history;
   if (!data) return;
-  for (const spec of CHARTS) drawChart($(`chart-${spec.id}`), data, spec);
+  const t = data.t;
+  const t0 = data.start, t1 = Math.max((t.length ? t[t.length - 1] : t0) + data.step, t0 + 1);
+  chartState.t0 = t0; chartState.t1 = t1;
+  if (chartState.index !== null && chartState.index >= t.length) chartState.index = null;
+  chartState.rows = CHARTS.map((spec) => drawRow($(`row-${spec.id}`), data, spec, t0, t1));
+  $("time-axis").innerHTML = timeTicks(t0, t1).map((tk) => ({ ...tk, at: ((tk.t - t0) / (t1 - t0)) * 100 })).filter((tk) => tk.at > 4 && tk.at < 96)
+    .map((tk) => `<span style="left:${tk.at.toFixed(2)}%">${tk.label}</span>`).join("");
+  const keep = chartState.index;
+  chartState.index = undefined;
+  setCursor(keep);
 }
 
 // ---------------------------------------------------------------- history
 function buildRanges() {
-  const host = $("ranges");
-  host.innerHTML = "";
-  for (const r of RANGES) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.dataset.range = r;
-    b.textContent = RANGE_LABEL[r];
-    host.appendChild(b);
-  }
-  host.addEventListener("click", (e) => {
-    const b = e.target.closest("button");
-    if (!b) return;
-    state.range = b.dataset.range;
+  // Buttons on wide screens, a drop-down list on phones; both set the same range.
+  $("ranges").innerHTML = RANGES.map((r) => `<button type="button" data-range="${r}">${RANGE_LABEL[r]}</button>`).join("");
+  $("range-select").innerHTML = RANGES.map((r) => `<option value="${r}">${RANGE_LABEL[r]}</option>`).join("");
+  const choose = (r) => {
+    state.range = r;
     store.set("range", state.range);
     syncRange();
     if (state.range !== "custom") loadHistory(); else if (state.from) loadHistory();
+  };
+  $("ranges").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b) choose(b.dataset.range);
   });
+  $("range-select").addEventListener("change", () => choose($("range-select").value));
 }
 function rangeParams() {
   const p = { range: state.range };
@@ -487,6 +507,8 @@ function rangeParams() {
 }
 function syncRange() {
   for (const b of document.querySelectorAll("#ranges button")) b.setAttribute("aria-pressed", String(b.dataset.range === state.range));
+  $("range-select").value = state.range;
+  $("hist-title").textContent = RANGE_TITLE[state.range];
   $("custom").hidden = state.range !== "custom";
   $("csv").href = `/api/export.csv?${q(state.range === "custom" && !state.from ? { range: "24h" } : rangeParams())}`;
 }
@@ -512,6 +534,7 @@ async function loadHistory() {
     state.historyFailed = false;
     loadingDone("history");
     $("res-note").textContent = `${fmtFull(data.start, "minute")} to ${fmtFull(data.end - 1, "minute")}, ${RES_NAME[data.resolution]}, ${data.t.length.toLocaleString()} points${data.coarsened ? " (coarsened to fit the size limit)" : ""}.`;
+    if (first) chartState.index = null;
     renderCharts();
   } catch (e) {
     if (key !== q(rangeParams())) return;
@@ -522,14 +545,25 @@ async function loadHistory() {
 }
 
 // ---------------------------------------------------------------- records and daily table
+// The unit sits in the row name, so the three value columns fit on a phone.
 const RECORD_ROWS = [
-  ["hottest", "Hottest", (v) => `${num(v)} °F`, true], ["coldest", "Coldest", (v) => `${num(v)} °F`, true],
-  ["wettest_day", "Wettest day", (v) => `${num(v, 2)} in`, false], ["strongest_gust", "Strongest gust", (v) => `${num(v)} mph`, true],
-  ["highest_pressure", "Highest pressure", (v) => `${num(v, 2)} inHg`, false], ["lowest_pressure", "Lowest pressure", (v) => `${num(v, 2)} inHg`, false],
+  ["hottest", "Hottest", (v) => `${num(v)}°`, true], ["coldest", "Coldest", (v) => `${num(v)}°`, true],
+  ["wettest_day", "Wettest day, in", (v) => num(v, 2), false], ["strongest_gust", "Strongest gust, mph", (v) => num(v), true],
+  ["highest_pressure", "High pressure, inHg", (v) => num(v, 2), false], ["lowest_pressure", "Low pressure, inHg", (v) => num(v, 2), false],
   ["highest_uv", "Highest UV", (v) => num(v, 0), false],
 ];
 const SCOPES = [["month", "This month"], ["year", "This year"], ["all", "All time"]];
 const dayLabel = (iso) => fmtDate(Date.parse(`${iso}T12:00:00Z`) / 1000, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const monthLabel = (ym) => fmtDate(Date.parse(`${ym}-15T12:00:00Z`) / 1000, { month: "long", year: "numeric", timeZone: "UTC" });
+// When a record was set, short: "Dec 10, 3 PM" this year, "Jan 16, 2025, 3 AM" before it.
+function whenLabel(e, withTime) {
+  return whenText(e, withTime).replace(/ /g, "\u00a0").replace(/,\u00a0/g, ", ");  // wrap only after a comma
+}
+function whenText(e, withTime) {
+  const thisYear = e.day.slice(0, 4) === fmtDate(Date.now() / 1000, { year: "numeric" });
+  if (withTime && e.at) return fmtDate(e.at, { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }), hour: "numeric" });
+  return fmtDate(Date.parse(`${e.day}T12:00:00Z`) / 1000, { month: "short", day: "numeric", ...(thisYear ? {} : { year: "numeric" }), timeZone: "UTC" });
+}
 async function loadRecords() {
   const sid = state.station, first = state.recordsFor !== sid;
   if (first) loadingStart("records");
@@ -549,27 +583,31 @@ async function loadRecords() {
 async function showRecords(sid) {
   const rec = await api(`/api/records?${q()}`);
   if (sid !== state.station) return;
-  $("records").className = "records";
-  $("records").innerHTML = SCOPES.map(([scope, label]) => {
-    const r = rec[scope];
-    const rows = RECORD_ROWS.map(([key, name, f, withTime]) => {
-      const e = r[key];
-      const when = !e ? "--" : withTime && e.at ? fmtDate(e.at, { month: "short", day: "numeric", year: "numeric", hour: "numeric" }) : dayLabel(e.day);
-      return `<tr><td>${name}</td><td>${e ? f(e.value) : "--"}</td><td>${when}</td></tr>`;
-    }).join("");
-    return `<div class="scroll"><table class="table"><caption class="sr">${label}</caption><thead><tr><th>${label}</th><th>Value</th><th>When</th></tr></thead><tbody>${rows}<tr><td>Rain total</td><td>${num(r.rain_total, 2)} in</td><td>${r.days} days</td></tr></tbody></table></div>`;
-  }).join("");
+  // One table: a row per record, a column per period, with the date under each value.
+  const head = `<thead><tr><th><span class="sr">Record</span></th>${SCOPES.map(([, label]) => `<th>${label}</th>`).join("")}</tr></thead>`;
+  const rows = RECORD_ROWS.map(([key, name, f, withTime]) => `<tr><td>${name}</td>${SCOPES.map(([scope]) => {
+    const e = rec[scope][key];
+    return e ? `<td>${f(e.value)}<small>${whenLabel(e, withTime)}</small></td>` : "<td>--</td>";
+  }).join("")}</tr>`).join("");
+  const rain = `<tr><td>Rain total, in</td>${SCOPES.map(([scope]) => `<td>${num(rec[scope].rain_total, 2)}<small>${rec[scope].days} days</small></td>`).join("")}</tr>`;
+  $("records").innerHTML = `<caption class="sr">Records for this month, this year and all time</caption>${head}<tbody>${rows}${rain}</tbody>`;
   await loadDaily($("month").value || undefined);
 }
+// The daily summary. On phones it starts with the first week and the main columns; "Show all" opens the rest.
 async function loadDaily(month) {
   const d = await api(`/api/daily?${q(month ? { month } : {})}`);
   const sel = $("month");
-  sel.innerHTML = d.months.map((m) => `<option value="${m}"${m === d.month ? " selected" : ""}>${m}</option>`).join("");
+  sel.innerHTML = d.months.map((m) => `<option value="${m}"${m === d.month ? " selected" : ""}>${monthLabel(m)}</option>`).join("");
+  const short = (iso) => fmtDate(Date.parse(`${iso}T12:00:00Z`) / 1000, { month: "short", day: "numeric", timeZone: "UTC" });
   const rows = d.days.slice().reverse().map((r) =>
-    `<tr><td>${dayLabel(r.day)}</td><td>${num(r.high)}</td><td>${num(r.low)}</td><td>${num(r.avg)}</td><td>${num(r.rain, 2)}</td><td>${num(r.gust)}</td><td>${num(r.wind_avg)}</td><td>${num(r.baro_lo, 2)}</td><td>${num(r.baro_hi, 2)}</td></tr>`).join("");
-  $("daily").innerHTML = `<thead><tr><th>Day</th><th>High &deg;F</th><th>Low &deg;F</th><th>Avg &deg;F</th><th>Rain in</th><th>Gust mph</th><th>Wind mph</th><th>Baro low</th><th>Baro high</th></tr></thead><tbody>${rows}</tbody>`;
+    `<tr><td>${short(r.day)}</td><td>${num(r.high)}</td><td>${num(r.low)}</td><td class="opt">${num(r.avg)}</td><td>${num(r.rain, 2)}</td><td>${num(r.gust)}</td>`
+    + `<td class="opt">${num(r.wind_avg)}</td><td class="opt">${num(r.baro_lo, 2)}–${num(r.baro_hi, 2)}</td><td class="opt">${num(r.uv_max, 0)}</td></tr>`).join("");
+  $("daily").innerHTML = `<caption class="sr">Daily summary for ${monthLabel(d.month)}</caption><thead><tr><th>Day</th><th>High °F</th><th>Low °F</th><th class="opt">Avg °F</th><th>Rain in</th>`
+    + `<th>Gust mph</th><th class="opt">Wind mph</th><th class="opt">Baro inHg</th><th class="opt">UV</th></tr></thead><tbody>${rows}</tbody>`;
+  $("daily-more").textContent = `Show all ${d.days.length} days, with average temperature, wind, pressure and UV`;
 }
 $("month").addEventListener("change", () => loadDaily($("month").value));
+$("daily-more").addEventListener("click", () => $("daily-panel").classList.add("full"));
 
 // ---------------------------------------------------------------- stations and refresh
 async function loadStations() {
@@ -577,6 +615,7 @@ async function loadStations() {
   const sel = $("station");
   sel.innerHTML = list.map((s) => `<option value="${s.id}">${s.name === s.id ? s.id : `${s.name} (${s.id})`}</option>`).join("");
   $("picker-wrap").hidden = list.length < 2;
+  $("title").classList.toggle("sr", list.length >= 2);  // the picker names the station, so the heading is kept for screen readers only
   const saved = store.get("station", "");
   state.station = list.some((s) => s.id === saved) ? saved : list[0]?.id ?? null;
   if (state.station) sel.value = state.station;
