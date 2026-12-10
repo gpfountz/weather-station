@@ -45,8 +45,45 @@ function setView(view) {
 }
 document.querySelector(".tabs").addEventListener("click", (e) => {
   const b = e.target.closest("button");
-  if (b) setView(b.dataset.view);
+  if (!b) return;
+  setView(b.dataset.view);
+  closeMenu();
 });
+
+// ---------------------------------------------------------------- header fit
+/* The station name and the update time stay on one line. If that line and the Now / History /
+   Records switch do not fit side by side, the switch folds into a menu button. The check runs
+   on resize and whenever the header text changes, starting from the full layout each time. */
+const header = document.querySelector("header.top");
+function fitHeader() {
+  const wasOpen = header.classList.contains("open");
+  header.classList.remove("compact", "open");
+  const brand = header.querySelector(".brand");
+  const upd = $("updated");
+  const tooTight = upd.scrollWidth > upd.clientWidth + 1 || brand.scrollWidth > brand.clientWidth + 1;
+  header.classList.toggle("compact", tooTight);
+  if (tooTight && wasOpen) header.classList.add("open");
+  if (!tooTight) $("menu-btn").setAttribute("aria-expanded", "false");
+}
+function closeMenu(focusButton = false) {
+  if (!header.classList.contains("open")) return;
+  header.classList.remove("open");
+  $("menu-btn").setAttribute("aria-expanded", "false");
+  if (focusButton) $("menu-btn").focus();
+}
+$("menu-btn").addEventListener("click", () => {
+  const open = !header.classList.contains("open");
+  header.classList.toggle("open", open);
+  $("menu-btn").setAttribute("aria-expanded", String(open));
+  if (open) header.querySelector('.tabs button[aria-selected="true"]')?.focus();
+});
+document.addEventListener("click", (e) => { if (!header.contains(e.target)) closeMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(true); });
+window.addEventListener("resize", fitHeader);
+new MutationObserver(fitHeader).observe(header.querySelector(".brand"),
+  { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden", "class"] });
+if (document.fonts) document.fonts.ready.then(fitHeader);
+fitHeader();
 
 function showBanner(text) {
   $("banner").hidden = !text;
@@ -630,6 +667,7 @@ $("station").addEventListener("change", () => {
   state.station = $("station").value;
   store.set("station", state.station);
   state.history = null;
+  fitHeader();
   syncRange();
   refresh();
 });

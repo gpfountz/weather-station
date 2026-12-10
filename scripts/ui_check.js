@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Greg Pfountz. Free software under the GNU GPL version 3; see LICENSE.
 // Look at the web page at phone, iPad and desktop sizes, light and dark, and fail on
-// horizontal overflow, console errors or empty tiles. Needs Playwright for Node.
+// horizontal overflow, a wrapped or overlapped header, console errors or empty tiles. Needs Playwright for Node.
 //   python scripts/ui_serve.py &   then   node scripts/ui_check.js [outdir]
 const { chromium } = require("playwright");
 const out = process.argv[2] || "/tmp/ws-ui-shots";
@@ -22,7 +22,18 @@ const sizes = { phone: [390, 844], ipad: [820, 1180], desktop: [1440, 900] };
       await page.goto("http://127.0.0.1:8099/");
       await page.waitForFunction(() => document.getElementById("t-temp").textContent !== "--");
       for (const view of ["now", "history", "records"]) {
+        // Narrow screens fold the view switch into a menu button.
+        if (await page.isVisible("#menu-btn")) await page.click("#menu-btn");
         await page.click(`#tab-${view}`);
+        const head = await page.evaluate(() => {
+          const t = document.getElementById("title"), u = document.getElementById("updated");
+          const tabs = document.querySelector(".tabs"), name = t.classList.contains("sr") ? document.getElementById("station") : t;
+          const nb = name.getBoundingClientRect(), ub = u.getBoundingClientRect();
+          return { wrapped: Math.abs(nb.top + nb.height / 2 - (ub.top + ub.height / 2)) > 6 || u.getClientRects().length > 1,
+            overlap: getComputedStyle(tabs).display !== "none" && tabs.getBoundingClientRect().left < ub.right && tabs.getBoundingClientRect().top < ub.bottom };
+        });
+        if (head.wrapped) fail(`${name} ${scheme} ${view}: station name and update time not on one line`);
+        if (head.overlap) fail(`${name} ${scheme} ${view}: view switch overlaps the update time`);
         const ready = { now: "#g-temp .g-bar", history: "#charts svg path", records: "#records tr" }[view];
         await page.waitForSelector(ready, { timeout: 10000 }).catch(() => fail(`${name} ${scheme}: ${view} never showed ${ready}`));
         await page.waitForTimeout(300);

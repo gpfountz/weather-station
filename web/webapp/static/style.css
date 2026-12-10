@@ -29,12 +29,15 @@ button, .button { cursor: pointer; text-decoration: none; display: inline-flex; 
 button:hover, .button:hover { border-color: var(--accent); }
 .sub { color: var(--muted); font-size: .85rem; margin: 0; }
 
-/* Header: station, update time and the view switch on one line. */
-header.top { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+/* Header: station and update time on one line that never wraps, with the view switch to the
+   right. When they do not all fit, app.js adds "compact" and the switch folds into a menu. */
+header.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; position: relative;
   padding: 10px clamp(10px, 2.5vw, 24px) 8px; max-width: 1240px; margin: 0 auto; }
-.brand { display: flex; align-items: center; gap: 4px 10px; min-width: 0; flex-wrap: wrap; }
-h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; }
+.brand { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex-wrap: nowrap; }
+h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; flex: none; }
+.picker { flex: none; }
 .picker select { font-weight: 650; }
+#updated { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tabs { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); flex: none; }
 .tabs button { border: 0; border-radius: 0; background: none; padding: 6px 12px; }
 .tabs button + button { border-left: 1px solid var(--line); }
@@ -42,8 +45,16 @@ h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; }
 @media (prefers-color-scheme: dark) {
   .tabs button[aria-selected="true"], .ranges button[aria-pressed="true"] { color: #0b1117; }
 }
+.menu-btn { display: none; flex: none; justify-content: center; padding: 0; width: 38px; min-height: 34px; }
+header.top.compact .menu-btn { display: inline-flex; }
+header.top.compact .tabs { display: none; position: absolute; z-index: 20; top: calc(100% - 2px);
+  right: clamp(10px, 2.5vw, 24px); flex-direction: column; min-width: 150px; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+header.top.compact.open .tabs { display: flex; }
+header.top.compact .tabs button { padding: 10px 14px; min-height: 44px; }
+header.top.compact .tabs button + button { border-left: 0; border-top: 1px solid var(--line); }
+@media (prefers-color-scheme: dark) { header.top.compact .tabs { box-shadow: 0 6px 18px rgba(0,0,0,.5); } }
 @media (max-width: 520px) {
-  .brand { flex-direction: column; align-items: flex-start; gap: 0; }
+  .brand { gap: 8px; }
   .picker select { border: 0; background: none; padding: 0 2px 0 0; min-height: 30px; font-size: 1rem; }
   .sub { font-size: .78rem; }
   .tabs button { padding: 6px 9px; }
