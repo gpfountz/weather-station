@@ -28,9 +28,9 @@ tests/
 
 `http://<nas>:8091/` (behind Caddy as `weatherstationweb.home.pfountz.com`). Three views:
 
-- **Now**: temperature, feels like, dew point, humidity, wind compass with gust, pressure and 3 hour trend, rain (rate, day, last 7 days, 30 days and year, total; the last three match the History rain charts), UV and solar. The newest reading refreshes every 5 seconds; the 30-day ranges and rain totals every minute. Indoor and second-sensor readings are stored but never shown.
-- **History**: charts for 24 h, 3 d, 5 d, 7 d, 14 d, 1 month, 3 months, 6 months, 1 year, 2 years, all, or a custom date range, with a CSV download of the same range. Up to 3 days shows one point per minute, up to 7 days 5 minute averages, up to 45 days hourly summaries, beyond that daily summaries.
-- **Records**: hottest, coldest, wettest day, strongest gust, pressure and UV extremes for this month, this year and all time, and a daily table by month.
+- **Now**: one compact panel of six cells: temperature with feels like and today's high and low; humidity and dew point; wind compass with the speed in its centre, gust and today's tops; pressure and 3 hour trend; UV and solar; rain (today, rate, last 7 days, 30 days and year, total; the last three match the History rain charts). Each reading has a thin bar with a marker for now and an outline for today's range; hovering a bar shows its scale. The newest reading refreshes every 5 seconds; the 30-day ranges and rain totals every minute. Indoor and second-sensor readings are stored but never shown.
+- **History**: one stack of narrow charts on a shared time axis, with one cursor that shows every reading at the same moment, for 24 h, 3 d, 5 d, 7 d, 14 d, 1 month, 3 months, 6 months, 1 year, 2 years, all, or a custom date range, with a CSV download of the same range. Up to 3 days shows one point per minute, up to 7 days 5 minute averages, up to 45 days hourly summaries, beyond that daily summaries.
+- **Records**: one table of the hottest, coldest, wettest day, strongest gust, pressure and UV extremes for this month, this year and all time, with the date under each value, and a daily table by month (on phones, the first week and main columns, with a button for the rest).
 
 The page follows the device's light or dark setting, shows imperial units and America/New_York times, and remembers the chosen station in the browser. `hide_test_station = true` in `config.toml` hides the TEST station.
 
