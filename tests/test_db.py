@@ -281,3 +281,112 @@ def test_a_database_from_a_newer_release_is_refused(tmp_path):
     c.execute(f"PRAGMA user_version={db.SCHEMA_VERSION + 1}")
     with pytest.raises(RuntimeError, match="newer"):
         db.init_db(c)
+
+
+# ---- live uploads: one row per minute -------------------------------------------------
+
+
+def live(conn, query, ts, source="live"):
+    up = parse_upload(f"{query}&dateutc={ts}", ts)
+    return db.ingest_live(conn, up, ts, source)
+
+
+def rows(conn):
+    return conn.execute("SELECT * FROM readings ORDER BY ts").fetchall()
+
+
+def test_uploads_in_one_minute_are_merged_into_one_row(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600  # a minute that starts an hour
+    live(conn, "ID=K1&tempf=50&windspeedmph=2&windgustmph=4&winddir=90&dailyrainin=0.10&lowbatt=0", m + 2)
+    live(conn, "ID=K1&tempf=51&windspeedmph=4&windgustmph=12&winddir=100&dailyrainin=0.12&lowbatt=1", m + 18)
+    live(conn, "ID=K1&tempf=52&windspeedmph=6&windgustmph=7&winddir=110&dailyrainin=0.15&lowbatt=0", m + 34)
+    live(conn, "ID=K1&tempf=53&windspeedmph=8&windgustmph=9&winddir=120&dailyrainin=0.15", m + 50)
+    (r,) = rows(conn)
+    assert r["samples"] == 4 and r["ts"] == m + 50 and r["received_at"] == m + 50
+    assert r["tempf"] == 53 and r["winddir"] == 120  # newest
+    assert r["windgustmph"] == 12  # maximum
+    assert r["windspeedmph"] == 5  # mean of 2, 4, 6, 8
+    assert r["lowbatt"] == 1  # any low battery in the minute
+    assert r["dailyrainin"] == 0.15
+    assert r["rain_delta_in"] == pytest.approx(0.05)  # 0.10 was the first reading, so 0 + 0.02 + 0.03
+    assert r["hourly_done"] == 0
+    assert conn.execute("SELECT COUNT(*) FROM hourly").fetchone()[0] == 0  # not until the minute closes
+
+
+def test_a_minute_reaches_the_hourly_summary_once_when_the_next_one_starts(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600
+    for i, t in enumerate((40, 60, 45)):  # 60 is a passing extreme; the minute keeps the newest
+        live(conn, f"ID=K1&tempf={t}&windgustmph={i}", m + 5 + i * 16)
+    live(conn, "ID=K1&tempf=46&windgustmph=1", m + 62)
+    h = conn.execute("SELECT * FROM hourly").fetchone()
+    assert h["n"] == 1 and h["temp_sum"] == 45 and h["temp_max"] == 45 and h["gust_max"] == 2
+    first, second = rows(conn)
+    assert first["hourly_done"] == 1 and second["hourly_done"] == 0
+    # The hourly summaries match a rebuild from the stored minute rows.
+    assert db.close_minutes(conn, m + 120) == 1
+    before = [tuple(r) for r in conn.execute("SELECT * FROM hourly")]
+    db.rebuild_hourly(conn)
+    assert [tuple(r) for r in conn.execute("SELECT * FROM hourly")] == before
+    assert conn.execute("SELECT n FROM hourly").fetchone()[0] == 2
+
+
+def test_a_silent_station_has_its_last_minute_closed(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600
+    live(conn, "ID=K1&tempf=50", m + 10)
+    assert db.close_minutes(conn, m) == 0  # the minute is not over yet
+    assert db.close_minutes(conn, m + 60) == 1
+    assert db.close_minutes(conn, m + 60) == 0
+    assert conn.execute("SELECT n, temp_sum FROM hourly").fetchone()[:] == (1, 50)
+
+
+def test_an_open_minute_is_left_out_of_a_rebuild_until_it_closes(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600
+    live(conn, "ID=K1&tempf=50", m + 10)
+    live(conn, "ID=K1&tempf=51", m + 70)  # closes the first minute
+    db.rebuild_hourly(conn)
+    assert conn.execute("SELECT n FROM hourly").fetchone()[0] == 1
+    live(conn, "ID=K1&tempf=52", m + 130)
+    assert conn.execute("SELECT n, temp_sum FROM hourly").fetchone()[:] == (2, 101)
+
+
+def test_a_missing_value_keeps_the_minutes_earlier_one(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600
+    live(conn, "ID=K1&tempf=50&humidity=80&windspeedmph=4", m + 1)
+    live(conn, "ID=K1&tempf=-9999&windspeedmph=6", m + 17)
+    (r,) = rows(conn)
+    assert r["tempf"] == 50 and r["humidity"] == 80 and r["windspeedmph"] == 5
+
+
+def test_rain_counter_reset_inside_a_minute(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600
+    live(conn, "ID=K1&dailyrainin=0.50", m - 30)
+    live(conn, "ID=K1&dailyrainin=0.52", m + 1)
+    live(conn, "ID=K1&dailyrainin=0.01", m + 17)  # the console's midnight reset
+    r = rows(conn)[-1]
+    assert r["rain_delta_in"] == pytest.approx(0.03)
+
+
+def test_an_upload_not_newer_than_its_minute_row_is_ignored(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600
+    live(conn, "ID=K1&tempf=50", m + 30)
+    live(conn, "ID=K1&tempf=60", m + 30)
+    live(conn, "ID=K1&tempf=70", m + 10)
+    (r,) = rows(conn)
+    assert r["tempf"] == 50 and r["samples"] == 1
+
+
+def test_live_and_backfill_rows_in_one_minute_stay_apart(conn):
+    m = 1_800_000_000 - 1_800_000_000 % 3600
+    db.insert_readings_bulk(conn, "K1", [(m + 0, {"tempf": 40.0}, 0.0)], "wu")
+    live(conn, "ID=K1&tempf=50", m + 10)
+    live(conn, "ID=K1&tempf=51", m + 26)
+    assert [(r["source"], r["samples"]) for r in rows(conn)] == [("wu", 1), ("live", 2)]
+
+
+def test_migration_3_marks_existing_rows_as_summarised(tmp_path):
+    c, _ = _version_1_database(tmp_path, duplicates=False)
+    db.init_db(c)
+    assert {(r["samples"], r["hourly_done"]) for r in rows(c)} == {(1, 1)}
+    n = c.execute("SELECT n FROM hourly").fetchone()[0]
+    db.close_minutes(c, 2_000_000_000)
+    assert c.execute("SELECT n FROM hourly").fetchone()[0] == n  # nothing counted twice

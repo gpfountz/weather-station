@@ -73,7 +73,7 @@ def replace_history_day(
         )
         for r in conn.execute(
             f"SELECT ts, rain_delta_in, {columns} FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? "
-            f"ORDER BY ts, id",
+            f"AND hourly_done = 1 ORDER BY ts, id",
             (station_id, hour_first, hour_last),
         ).fetchall():
             conn.execute(

@@ -86,6 +86,9 @@ def cfg(tmp_path, wu):
         retry_window_s=0.6,
         console_silence_s=300.0,
         drain_timeout_s=3.0,
+        # Most tests send uploads in quick bursts and check that each is forwarded; the
+        # once-a-minute limit has its own tests.
+        wu_min_interval_s=0.0,
     )
 
 

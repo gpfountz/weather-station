@@ -22,29 +22,22 @@ import sqlite3
 from ..parse import WEATHER_FIELDS, Upload
 from .hourly import _HOURLY_UPSERT, hourly_row, rain_delta
 
+# How each field of a live minute row is merged when another upload arrives in the same minute.
+# Every other field keeps the newest value (or the earlier one when the new upload lacks it).
+_MAX_FIELDS = frozenset({"windgustmph", "lowbatt"})
+_MEAN_FIELDS = frozenset({"windspeedmph"})
+
 
 def ingest_reading(
     conn: sqlite3.Connection, upload: Upload, received_at: float, source: str = "live"
 ) -> bool:
-    """Store one reading and update its hourly summary. Returns True for a new station.
-    A reading already stored for the same station, timestamp and source is ignored."""
+    """Store one reading as its own row and update its hourly summary at once. Returns True for
+    a new station. A reading already stored for the same station, timestamp and source is
+    ignored. Used for replays and tests; live uploads go through ingest_live."""
     v = upload.values
     with conn:
-        cur = conn.execute(
-            "INSERT OR IGNORE INTO stations (id, display_name, first_seen, last_seen) VALUES (?, ?, ?, ?)",
-            (upload.station_id, upload.station_id, upload.ts, upload.ts),
-        )
-        new_station = cur.rowcount == 1
-        conn.execute(
-            "UPDATE stations SET last_seen = MAX(last_seen, ?) WHERE id = ?",
-            (upload.ts, upload.station_id),
-        )
-        prev = conn.execute(
-            "SELECT dailyrainin FROM readings WHERE station_id = ? AND ts <= ? "
-            "AND dailyrainin IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 1",
-            (upload.station_id, upload.ts),
-        ).fetchone()
-        delta = rain_delta(prev["dailyrainin"] if prev else None, v.get("dailyrainin"))
+        new_station = _register(conn, upload)
+        delta = rain_delta(_previous_daily_rain(conn, upload.station_id, upload.ts), v.get("dailyrainin"))
         cur = conn.execute(
             f"INSERT OR IGNORE INTO readings (station_id, ts, received_at, source, raw_query, rain_delta_in, "
             f"{', '.join(WEATHER_FIELDS)}) VALUES (?, ?, ?, ?, ?, ?, {', '.join('?' * len(WEATHER_FIELDS))})",
@@ -60,6 +53,115 @@ def ingest_reading(
         )
         if cur.rowcount == 1:  # a duplicate is skipped, so it must not be counted again
             conn.execute(_HOURLY_UPSERT, hourly_row(upload.station_id, upload.ts, v, delta))
+    return new_station
+
+
+def _register(conn: sqlite3.Connection, upload: Upload) -> bool:
+    cur = conn.execute(
+        "INSERT OR IGNORE INTO stations (id, display_name, first_seen, last_seen) VALUES (?, ?, ?, ?)",
+        (upload.station_id, upload.station_id, upload.ts, upload.ts),
+    )
+    conn.execute(
+        "UPDATE stations SET last_seen = MAX(last_seen, ?) WHERE id = ?",
+        (upload.ts, upload.station_id),
+    )
+    return cur.rowcount == 1
+
+
+def _previous_daily_rain(conn: sqlite3.Connection, station_id: str, ts: int) -> float | None:
+    prev = conn.execute(
+        "SELECT dailyrainin FROM readings WHERE station_id = ? AND ts <= ? "
+        "AND dailyrainin IS NOT NULL ORDER BY ts DESC, id DESC LIMIT 1",
+        (station_id, ts),
+    ).fetchone()
+    return prev["dailyrainin"] if prev else None
+
+
+def _merge(field: str, old: float | None, new: float | None, samples: int) -> float | None:
+    """One field of a minute row after another upload. `samples` counts the uploads already merged."""
+    if new is None:
+        return old
+    if old is None:
+        return new
+    if field in _MAX_FIELDS:
+        return max(old, new)
+    if field in _MEAN_FIELDS:
+        return round(old + (new - old) / (samples + 1), 4)
+    return new
+
+
+def close_minutes(conn: sqlite3.Connection, before_ts: int, station_id: str | None = None) -> int:
+    """Add live minute rows whose minute started before `before_ts` to the hourly summaries and
+    mark them closed, in one transaction. Returns rows closed."""
+    with conn:
+        return _close_minutes(conn, before_ts, station_id)
+
+
+def _close_minutes(conn: sqlite3.Connection, before_ts: int, station_id: str | None = None) -> int:
+    """close_minutes without its own transaction, for use inside a caller's."""
+    where, args = ("station_id = ? AND ", (station_id,)) if station_id else ("", ())
+    rows = conn.execute(
+        f"SELECT id, station_id, ts, rain_delta_in, {', '.join(WEATHER_FIELDS)} FROM readings "
+        f"WHERE {where}hourly_done = 0 AND ts - ts % 60 < ? ORDER BY ts, id",
+        (*args, before_ts),
+    ).fetchall()
+    for r in rows:
+        conn.execute(
+            _HOURLY_UPSERT,
+            hourly_row(r["station_id"], r["ts"], {n: r[n] for n in WEATHER_FIELDS}, r["rain_delta_in"]),
+        )
+        conn.execute("UPDATE readings SET hourly_done = 1 WHERE id = ?", (r["id"],))
+    return len(rows)
+
+
+def ingest_live(conn: sqlite3.Connection, upload: Upload, received_at: float, source: str = "live") -> bool:
+    """Store a live upload, keeping one row per station and minute. Returns True for a new station.
+
+    The first upload in a minute inserts the row; later ones in the same minute update it: wind
+    gust and low battery keep the maximum, wind speed the mean, the rain delta is summed, and
+    every other field takes the newest value. ts and received_at follow the newest upload.
+    The row reaches the hourly summaries once its minute is over (see close_minutes), so the
+    summaries count minutes, exactly as rebuild_hourly does. An upload that is not newer than
+    the minute's row, or whose minute is already closed, is ignored.
+    """
+    v = upload.values
+    minute = upload.ts - upload.ts % 60
+    with conn:
+        new_station = _register(conn, upload)
+        _close_minutes(conn, minute, upload.station_id)
+        row = conn.execute(
+            f"SELECT id, ts, samples, hourly_done, rain_delta_in, {', '.join(WEATHER_FIELDS)} FROM readings "
+            "WHERE station_id = ? AND source = ? AND ts >= ? AND ts < ? ORDER BY ts DESC, id DESC LIMIT 1",
+            (upload.station_id, source, minute, minute + 60),
+        ).fetchone()
+        delta = rain_delta(_previous_daily_rain(conn, upload.station_id, upload.ts), v.get("dailyrainin"))
+        if row is None:
+            conn.execute(
+                f"INSERT OR IGNORE INTO readings (station_id, ts, received_at, source, raw_query, rain_delta_in, "
+                f"samples, hourly_done, {', '.join(WEATHER_FIELDS)}) "
+                f"VALUES (?, ?, ?, ?, ?, ?, 1, 0, {', '.join('?' * len(WEATHER_FIELDS))})",
+                (
+                    upload.station_id,
+                    upload.ts,
+                    int(received_at),
+                    source,
+                    upload.raw_masked,
+                    delta,
+                    *[v.get(name) for name in WEATHER_FIELDS],
+                ),
+            )
+        elif upload.ts > row["ts"] and not row["hourly_done"]:
+            samples = row["samples"]
+            merged = [_merge(name, row[name], v.get(name), samples) for name in WEATHER_FIELDS]
+            if delta is None:
+                total_rain = row["rain_delta_in"]
+            else:
+                total_rain = round((row["rain_delta_in"] or 0.0) + delta, 4)
+            conn.execute(
+                f"UPDATE readings SET ts = ?, received_at = ?, raw_query = ?, rain_delta_in = ?, "
+                f"samples = samples + 1, {', '.join(f'{name} = ?' for name in WEATHER_FIELDS)} WHERE id = ?",
+                (upload.ts, int(received_at), upload.raw_masked, total_rain, *merged, row["id"]),
+            )
     return new_station
 
 

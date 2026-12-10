@@ -28,8 +28,8 @@ Source: `proxy/receiver/` (`app.py` HTTP, `service.py` queues and workers, `forw
 
 **Two independent workers**, each with its own FIFO queue:
 
-- The **database worker** writes the reading and its hourly summary in one transaction. A temporary failure (database busy, locked, I/O error) is retried every 5 s for up to 5 minutes, counted from arrival. After that, or at once for an error that retrying cannot fix, the reading is appended to `data/fallback/db_failed.jsonl` for later replay, with the password masked.
-- One **forwarding worker per station** sends the original request to Weather Underground byte for byte, including `dateutc=now`. Success is HTTP 200 with a body starting `success`. Failures are retried every 5 s with a 10 s attempt timeout; after 5 minutes the reading is dropped and logged. Idle workers stop after 10 minutes and restart on demand.
+- The **database worker** keeps one row per station and minute. The first upload in a minute inserts the row; later ones update it: wind gust and low battery keep the maximum, wind speed the mean, the rain since the previous reading is summed, and every other field takes the newest value (an earlier value stays when the new upload lacks it). `ts` follows the newest upload and `samples` counts them. A row is added to its hourly summary once, when its minute is over: when the station's next minute starts, or, for a station that went quiet, by a check the worker makes every 10 s while idle (`hourly_done` marks it). So the hourly summaries count minutes, exactly as `rebuild_hourly` does, and lag the newest minute by up to a minute. A temporary failure (database busy, locked, I/O error) is retried every 5 s for up to 5 minutes, counted from arrival. After that, or at once for an error that retrying cannot fix, the reading is appended to `data/fallback/db_failed.jsonl` for later replay, with the password masked.
+- One **forwarding worker per station** sends the original request to Weather Underground byte for byte, including `dateutc=now`. Success is HTTP 200 with a body starting `success`. Failures are retried every 5 s with a 10 s attempt timeout; after 5 minutes the reading is dropped and logged. Idle workers stop after 10 minutes and restart on demand. Only one upload per station is queued for forwarding in each `wu_min_interval_s` (60 s): the first upload at least 60 s after the last one forwarded. With the console at 16 s that is every 64 s. The uploads in between are stored, not forwarded.
 
 **Persistence of pending forwards.** A persister thread writes each pending forward to the `wu_queue` table, so a restart does not lose it; the row is deleted when the forward is delivered or dropped. On start, rows older than the retry window are dropped and logged (they would reach Weather Underground stamped "now", long after the reading), and newer ones keep timing their window from when they arrived.
 
@@ -50,7 +50,7 @@ SQLite in WAL mode, in a mounted volume (`data/`), UTC timestamps. The receiver 
 | Table | Purpose |
 | --- | --- |
 | `stations` | one row per station: id, display name, first and last seen |
-| `readings` | every reading, all fields (including indoor and second-sensor values, stored but not shown), source tag (`live`, `wu-history`, `replay`), masked raw query, rain since the previous reading |
+| `readings` | one row per minute for live uploads (`samples` merged into it, `hourly_done` once it is in `hourly`), one per observation for imported history; all fields (including indoor and second-sensor values, stored but not shown), source tag (`live`, `wu-history`, `replay`), masked raw query, rain since the previous reading |
 | `hourly` | one row per station and UTC hour: min, max, sum and count for each measure, vector-averaged wind direction, max gust, rain; the base for daily, monthly and long-range views |
 | `backfill_days` | days already loaded from Weather Underground, so a run can resume |
 | `wu_queue` | forwards still owed to Weather Underground |
@@ -67,7 +67,7 @@ SQLite in WAL mode, in a mounted volume (`data/`), UTC timestamps. The receiver 
 
 ## The web page
 
-Source: `web/webapp/` (`app.py` routes, `queries.py` SQL and shaping, `static/` the single-page front end). It refreshes every 10 s and follows the device's light or dark setting. History is served at the resolution that fits the range (minute, 5-minute average, hourly, daily) and is coarsened automatically to at most 20,000 points; CSV export streams from the database. Imperial units, America/New_York display times, a station picker that remembers the last choice. A database error during a request is a 503, and `/health-web` reports whether the database is readable.
+Source: `web/webapp/` (`app.py` routes, `queries.py` SQL and shaping, `static/` the single-page front end). It polls `/api/live` (the newest reading, today's ranges and the pressure trend) every 5 s and `/api/current` (adds the 30-day ranges and rain totals) every 60 s, and follows the device's light or dark setting. History is served at the resolution that fits the range (minute, 5-minute average, hourly, daily) and is coarsened automatically to at most 20,000 points; CSV export streams from the database. Imperial units, America/New_York display times, a station picker that remembers the last choice. A database error during a request is a 503, and `/health-web` reports whether the database is readable.
 
 ## Code layout
 

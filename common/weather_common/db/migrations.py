@@ -47,11 +47,21 @@ def _migrate_2_unique_readings(conn: sqlite3.Connection) -> set[str]:
     return affected  # their hourly summaries counted the duplicates and must be rebuilt
 
 
+def _migrate_3_minute_rows(conn: sqlite3.Connection) -> None:
+    """Live uploads are merged into one row per minute. `samples` counts the uploads in a row;
+    `hourly_done` is 0 while the row's minute is still open and it is not yet in the hourly
+    summaries. Every existing row is already in them."""
+    conn.execute("ALTER TABLE readings ADD COLUMN samples INTEGER NOT NULL DEFAULT 1")
+    conn.execute("ALTER TABLE readings ADD COLUMN hourly_done INTEGER NOT NULL DEFAULT 1")
+    conn.execute("CREATE INDEX readings_open ON readings(station_id, ts) WHERE hourly_done = 0")
+
+
 # (version, description, function). A function runs inside a transaction together with the
 # user_version bump, and may return the stations whose hourly summaries need a rebuild.
 # Never edit or reorder an entry that has shipped; add a new one.
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], set[str] | None]]] = [
     (2, "one reading per station, timestamp and source", _migrate_2_unique_readings),
+    (3, "one live row per minute: samples and hourly_done columns", _migrate_3_minute_rows),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0] if MIGRATIONS else BASE_SCHEMA_VERSION
 
@@ -76,6 +86,7 @@ def init_db(conn: sqlite3.Connection, backup_dir: Path | None = None) -> None:
     if version > SCHEMA_VERSION:
         raise RuntimeError(f"database schema {version} is newer than this code ({SCHEMA_VERSION})")
 
+    rebuild: set[str] = set()
     for target, description, migrate in MIGRATIONS:
         if version >= target:
             continue
@@ -88,7 +99,7 @@ def init_db(conn: sqlite3.Connection, backup_dir: Path | None = None) -> None:
                 conn.rollback()
                 version = target
                 continue
-            rebuild = migrate(conn) or set()
+            rebuild |= migrate(conn) or set()
             conn.execute(f"PRAGMA user_version={target}")
             conn.commit()
         except BaseException:
@@ -96,6 +107,7 @@ def init_db(conn: sqlite3.Connection, backup_dir: Path | None = None) -> None:
             raise
         version = target
         log.info("migrated the database to schema %d: %s", target, description)
-        for station in sorted(rebuild):
-            log.info("rebuilding hourly summaries for %s", station)
-            rebuild_hourly(conn, station)
+    # Rebuilds wait until every migration has run: rebuild_hourly expects the newest schema.
+    for station in sorted(rebuild):
+        log.info("rebuilding hourly summaries for %s", station)
+        rebuild_hourly(conn, station)

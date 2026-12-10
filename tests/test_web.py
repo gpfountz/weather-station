@@ -79,6 +79,19 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
     assert c["gust_today"] >= c["gust"] - 0.001 or c["gust_today"] >= 0
 
 
+def test_live_is_the_newest_reading_without_the_slow_figures(client):
+    full = client.get("/api/current").json()
+    live = client.get("/api/live").json()
+    assert client.get("/api/live").headers["cache-control"] == "no-store"
+    assert "range_30d" not in live and "rain_weekly" not in live and "rain_yearly" not in live
+    # Everything else matches the full load, so the page can lay one over the other.
+    assert {k: v for k, v in full.items() if k in live and k != "age_seconds"} == {
+        k: v for k, v in live.items() if k != "age_seconds"
+    }
+    assert set(live) <= set(full)
+    assert client.get("/api/live?station=NOPE").status_code == 404
+
+
 def test_stale_flag_when_no_recent_reading(data_dir):
     from zoneinfo import ZoneInfo
 

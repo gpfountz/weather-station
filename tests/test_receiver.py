@@ -64,7 +64,7 @@ def test_reading_is_stored_and_forwarded_unchanged(cfg, wu):
 def test_the_console_is_acknowledged_at_once_even_when_both_workers_are_stuck(cfg, wu, monkeypatch):
     wu.mode = "fail"
     cfg2 = type(cfg)(**{**cfg.__dict__, "retry_window_s": 30.0})
-    monkeypatch.setattr("receiver.service.db.ingest_reading", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("disk gone")))
+    monkeypatch.setattr("receiver.service.db.ingest_live", lambda *a, **k: (_ for _ in ()).throw(sqlite3.OperationalError("disk gone")))
     with TestClient(create_app(cfg2)) as client:
         started = time.monotonic()
         for _ in range(5):
@@ -172,7 +172,7 @@ def test_silence_is_remembered_across_a_restart(cfg, wu):
 
 
 def test_database_failure_goes_to_the_fallback_file_and_is_reported(cfg, wu, monkeypatch):
-    real = db.ingest_reading
+    real = db.ingest_live
     broken = {"on": True}
 
     def flaky(*args, **kwargs):
@@ -180,7 +180,7 @@ def test_database_failure_goes_to_the_fallback_file_and_is_reported(cfg, wu, mon
             raise sqlite3.OperationalError("disk gone")
         return real(*args, **kwargs)
 
-    monkeypatch.setattr("receiver.service.db.ingest_reading", flaky)
+    monkeypatch.setattr("receiver.service.db.ingest_live", flaky)
     with TestClient(create_app(cfg)) as client:
         upload(client)
         assert wait_for(lambda: cfg.fallback_path.exists())
@@ -297,14 +297,14 @@ def test_an_unsaved_forward_that_is_delivered_first_leaves_no_row_behind(cfg, wu
 
 
 def test_a_reading_that_can_never_be_stored_goes_straight_to_the_fallback_file(cfg, wu, monkeypatch):
-    real = db.ingest_reading
+    real = db.ingest_live
 
     def picky(conn, upload_, received_at, *args, **kwargs):
         if upload_.values["tempf"] == 99.0:
             raise sqlite3.IntegrityError("constraint failed")
         return real(conn, upload_, received_at, *args, **kwargs)
 
-    monkeypatch.setattr("receiver.service.db.ingest_reading", picky)
+    monkeypatch.setattr("receiver.service.db.ingest_live", picky)
     with TestClient(create_app(cfg)) as client:
         started = time.monotonic()
         upload(client, "ID=KTEST1&tempf=99&dateutc=now")
@@ -343,13 +343,13 @@ def test_old_forwards_are_dropped_on_restart_and_recent_ones_are_kept(cfg, wu, c
 
 
 def test_shutdown_keeps_the_reading_being_written_and_saves_the_rest(cfg, wu, monkeypatch):
-    real = db.ingest_reading
+    real = db.ingest_live
 
     def slow(*args, **kwargs):
         time.sleep(0.5)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr("receiver.service.db.ingest_reading", slow)
+    monkeypatch.setattr("receiver.service.db.ingest_live", slow)
     short = type(cfg)(**{**cfg.__dict__, "drain_timeout_s": 0.2})
     with TestClient(create_app(short)) as client:
         for i in range(4):
@@ -404,11 +404,12 @@ def test_a_wrong_dateutc_is_ignored_and_the_arrival_time_is_stored(cfg, wu):
     with TestClient(create_app(cfg)) as client:
         before = time.time()
         upload(client, "ID=KTEST1&tempf=1&dateutc=2020-01-01+00:00:00")
-        time.sleep(1.1)  # a reading with the same timestamp is a duplicate, so keep them a second apart
+        time.sleep(1.1)  # an upload no newer than the minute's row is ignored, so keep them a second apart
         upload(client, "ID=KTEST1&tempf=2&dateutc=2999-01-01+00:00:00")
         time.sleep(1.1)
         upload(client, "ID=KTEST1&tempf=3&dateutc=now")
-        assert wait_for(lambda: len(readings(cfg)) == 3)
+        # All three arrived within seconds, so they share a minute row (two if a minute ended between).
+        assert wait_for(lambda: sum(r["samples"] for r in readings(cfg)) == 3)
         assert wait_for(lambda: len(wu.requests) == 3)
     assert all(before - 1 <= r["ts"] <= time.time() + 1 for r in readings(cfg))
     assert "dateutc=2020-01-01" in wu.requests[0]  # what is forwarded is still unmodified
@@ -452,3 +453,63 @@ def test_idle_forwarding_workers_stop_and_restart_on_demand(cfg, wu):
         assert wait_for(lambda: receiver._wu_threads == {}, timeout=5)
         upload(client)
         assert wait_for(lambda: len(wu.requests) == 2)
+
+
+# ---- uploads more often than once a minute ----------------------------------------------
+
+
+def throttled(cfg, interval=60.0):
+    return type(cfg)(**{**cfg.__dict__, "wu_min_interval_s": interval})
+
+
+def test_weather_underground_gets_at_most_one_upload_a_minute(cfg, wu):
+    cfg2 = throttled(cfg)
+    with TestClient(create_app(cfg2)) as client:
+        for i in range(4):
+            upload(client, f"ID=KTEST1&tempf={50 + i}&dateutc=now")
+            time.sleep(1.05)  # one per second, so each is newer than the minute's row
+        assert wait_for(lambda: sum(r["samples"] for r in readings(cfg2)) == 4)
+        time.sleep(0.3)
+        # Only the first was forwarded, unchanged; all four were stored.
+        assert wu.requests == [f"{UPLOAD_PATH}?ID=KTEST1&tempf=50&dateutc=now"]
+        assert db.pending_wu(db.connect(cfg2.db_path)) == []
+        assert client.get("/health/proxy/KTEST1").status_code == 200
+
+
+def test_the_next_upload_after_the_interval_is_forwarded(cfg, wu):
+    cfg2 = throttled(cfg, 0.5)
+    with TestClient(create_app(cfg2)) as client:
+        upload(client, "ID=KTEST1&tempf=1&dateutc=now")
+        upload(client, "ID=KTEST1&tempf=2&dateutc=now")  # too soon: stored, not forwarded
+        time.sleep(0.6)
+        upload(client, "ID=KTEST1&tempf=3&dateutc=now")
+        assert wait_for(lambda: len(wu.requests) == 2)
+        time.sleep(0.2)
+    assert [q.split("tempf=")[1].split("&")[0] for q in wu.requests] == ["1", "3"]
+
+
+def test_the_limit_is_per_station(cfg, wu):
+    cfg2 = throttled(cfg)
+    with TestClient(create_app(cfg2)) as client:
+        upload(client, "ID=KTEST1&tempf=1&dateutc=now")
+        upload(client, "ID=KTEST2&tempf=2&dateutc=now")
+        upload(client, "ID=KTEST1&tempf=3&dateutc=now")
+        assert wait_for(lambda: len(wu.requests) == 2)
+        time.sleep(0.2)
+    assert sorted(q.split("ID=")[1].split("&")[0] for q in wu.requests) == ["KTEST1", "KTEST2"]
+
+
+def test_an_idle_receiver_closes_finished_minutes(cfg, wu, monkeypatch):
+    monkeypatch.setattr("receiver.service.CLOSE_EVERY_S", 0.1)
+    with TestClient(create_app(cfg)) as client:
+        upload(client, f"ID=KTEST1&tempf=50&dateutc={minutes_ago(3)}")
+
+        def closed():
+            conn = db.connect(cfg.db_path, read_only=True)
+            try:
+                return conn.execute("SELECT SUM(n) FROM hourly WHERE station_id = 'KTEST1'").fetchone()[0] == 1
+            finally:
+                conn.close()
+
+        assert wait_for(closed)
+    assert readings(cfg)[0]["hourly_done"] == 1

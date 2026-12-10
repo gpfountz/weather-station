@@ -238,12 +238,29 @@ async function loadCurrent() {
     const data = await api(`/api/current?${q()}`);
     if (sid !== state.station) return;
     state.currentFor = sid;
+    state.current = data;
+    state.currentAt = Date.now();
     loadingDone("now");
     renderCurrent(data);
   } catch (e) {
     if (sid !== state.station) return;
     if (first) loadingDone("now", e);
     $("updated").textContent = e.message;
+  }
+}
+
+// The newest reading, polled between full loads. It carries everything that changes with each
+// upload; the 30-day ranges and rain totals are kept from the last full load.
+async function loadLive() {
+  const sid = state.station;
+  if (state.currentFor !== sid || !state.current) return loadCurrent();
+  try {
+    const data = await api(`/api/live?${q()}`);
+    if (sid !== state.station || state.currentFor !== sid) return;
+    state.current = { ...state.current, ...data };
+    renderCurrent(state.current);
+  } catch (e) {
+    if (sid === state.station) $("updated").textContent = e.message;
   }
 }
 
@@ -607,18 +624,20 @@ async function start() {
   syncRange();
   const view = store.get("view", "now");
   setView(["now", "history", "records"].includes(view) ? view : "now");
+  // The live reading every 5 s; the full current load (30-day ranges, rain totals) every 60 s.
+  const updateCurrent = () => (Date.now() - (state.currentAt || 0) > 60000 ? loadCurrent() : loadLive());
   setInterval(() => {
     if (document.hidden) return;
-    if (state.view === "now") loadCurrent();
+    if (state.view === "now") updateCurrent();
     else if (state.view === "history") {
-      loadCurrent();
+      updateCurrent();
       if (state.historyFailed || (state.range !== "custom" && Date.now() - state.historyAt > 60000)) loadHistory();
     }
     else {
-      loadCurrent();
+      updateCurrent();
       if (state.recordsFor !== state.station && !state.recordsBusy) loadRecords();  // retry after a failed load
     }
-  }, 10000);
+  }, 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 }
 start();
