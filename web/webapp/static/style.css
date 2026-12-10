@@ -86,11 +86,10 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
 .dial-value small { font-size: .68rem; color: var(--muted); font-weight: 400; margin-top: 2px; }
 .lbar { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr); align-items: center; gap: 8px; font-size: .74rem; color: var(--muted); }
 .legend-note { color: var(--muted); font-size: .75rem; margin: 6px 0 0; }
-/* Three columns on wide screens; below that two, with wind and rain across the full width. */
+/* Three columns on wide screens; below that two, with wind and rain across the full width, one under the other. */
 @media (max-width: 1099px) {
   .console { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cell-wide { grid-column: 1 / -1; }
-  .cell-rain { order: 9; }
 }
 @media (max-width: 700px) {
   .cell { padding: 8px 9px 10px; gap: 5px; }
