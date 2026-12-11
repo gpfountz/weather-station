@@ -126,7 +126,15 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
     out = live(conn, station, zone, now)
     if out is None:
         return None
-    ts = out["ts"]
+    out.update(current_extras(conn, station, zone, out["ts"], now, max_points))
+    return out
+
+
+def current_extras(conn: sqlite3.Connection, station: str, zone: ZoneInfo, ts: int, now: float,
+                   max_points: int | None = None) -> dict:
+    """The slow part of current(): the 30-day ranges and the weekly, monthly and yearly rain.
+    They change slowly, so the web page computes them in the background and reuses them."""
+    out: dict = {}
     span = conn.execute(
         "SELECT MIN(temp_min) AS lo, MAX(temp_max) AS hi, MAX(gust_max) AS gust, MAX(solar_max) AS solar FROM hourly "
         "WHERE station_id = ? AND hour_start >= ? AND hour_start <= ?",
@@ -422,9 +430,10 @@ class DailyCache:
     """Daily summaries with the finished days kept in memory.
 
     Past days only change when older data is loaded (a backfill re-run, a dedupe), so they are
-    rebuilt only when the local date moves on or the count of hourly rows or readings before
-    today changes. That check is one indexed query. Today, at most 24 hourly rows, is always
-    computed fresh.
+    kept until the count of hourly rows or readings before today changes. That check is one
+    indexed query. When the local date moves on and nothing older changed, only the days since
+    the last build are added, so the first visit after midnight is as quick as any other.
+    Today, at most 24 hourly rows, is always computed fresh.
     """
 
     def __init__(self, zone: ZoneInfo):
@@ -432,17 +441,28 @@ class DailyCache:
         self._past: dict[str, tuple[tuple, list[dict]]] = {}
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _mark(conn: sqlite3.Connection, station: str, day: int) -> tuple:
+        count, readings = conn.execute(
+            "SELECT COUNT(*), TOTAL(n) FROM hourly WHERE station_id = ? AND hour_start < ?", (station, day)
+        ).fetchone()
+        return (day, count, readings)
+
     def get(self, conn: sqlite3.Connection, station: str, now: float | None = None) -> list[dict]:
         today = local_day_start(time.time() if now is None else now, self.zone)
         with self._lock:  # two first loads at once compute the past days only once
-            count, readings = conn.execute(
-                "SELECT COUNT(*), TOTAL(n) FROM hourly WHERE station_id = ? AND hour_start < ?", (station, today)
-            ).fetchone()
-            mark = (today, count, readings)
+            mark = self._mark(conn, station, today)
             held = self._past.get(station)
-            if held is None or held[0] != mark:
+            if held is not None and held[0] != mark:
+                since = held[0][0]
+                if since < today and self._mark(conn, station, since) == held[0]:
+                    # Only the date moved on: add the days from the last build up to today.
+                    held = (mark, held[1] + daily_summaries(conn, station, self.zone, first=since, last=today))
+                else:
+                    held = None
+            if held is None:
                 held = (mark, daily_summaries(conn, station, self.zone, last=today))
-                self._past[station] = held
+            self._past[station] = held
         return held[1] + daily_summaries(conn, station, self.zone, first=today)
 
 

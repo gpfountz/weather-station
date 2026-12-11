@@ -69,6 +69,8 @@ SQLite in WAL mode, in a mounted volume (`data/`), UTC timestamps. The receiver 
 
 Source: `web/webapp/` (`app.py` routes, `queries.py` SQL and shaping, `static/` the single-page front end). It polls `/api/live` (the newest reading, today's ranges and the pressure trend) every 5 s and `/api/current` (adds the 30-day ranges and rain totals) every 60 s, and follows the device's light or dark setting. History is served at the resolution that fits the range (minute, 5-minute average, hourly, daily) and is coarsened automatically to at most 20,000 points; CSV export streams from the database. Imperial units, America/New_York display times, a station picker that remembers the last choice. A database error during a request is a 503, and `/health-web` reports whether the database is readable.
 
+**Speed.** A background thread in the web container rebuilds, once a minute, the slow figures behind `/api/current` (30-day ranges, weekly, monthly and yearly rain) and the daily summaries behind Records, so page loads find them ready and the database stays in the NAS's memory. Past daily summaries are kept in memory; after midnight only the new day is added, unless older data changed (a backfill), which rebuilds them all. The page links `style.css` and `app.js` with `?v=<content hash>` and those are cached for a year, so a deploy changes their address; the page itself and every API reply are never cached. Replies over 1 KB are gzipped. On first load the page asks for the settings, the station list and the saved station's current conditions at the same time, and shows its loading message before any reply arrives.
+
 ## Code layout
 
 ```
