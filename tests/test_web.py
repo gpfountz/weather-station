@@ -50,10 +50,41 @@ def test_placeholder_replaced_and_health(client):
     assert client.get("/static/app.js").status_code == 200 and client.get("/static/style.css").status_code == 200
 
 
-def test_static_files_are_revalidated_every_load(client):
-    for path in ("/static/app.js", "/static/style.css"):
-        assert client.get(path).headers["cache-control"] == "no-cache"
-    assert client.get("/").headers["cache-control"] == "no-store"
+def test_css_and_js_are_versioned_and_kept_a_year(client):
+    import re
+
+    page = client.get("/")
+    assert page.headers["cache-control"] == "no-store"
+    for name in ("app.js", "style.css"):
+        link = re.search(rf'"(/static/{re.escape(name)}\?v=[0-9a-f]{{12}})"', page.text)
+        assert link, name
+        assert client.get(link.group(1)).headers["cache-control"] == "public, max-age=31536000, immutable"
+        # Without the current version (an old hash, or none) the browser must re-check.
+        assert client.get(f"/static/{name}").headers["cache-control"] == "no-cache"
+        assert client.get(f"/static/{name}?v=000000000000").headers["cache-control"] == "no-cache"
+
+
+def test_text_replies_are_gzipped(client):
+    for path in ("/", "/static/app.js", "/static/style.css", "/api/history?range=24h"):
+        r = client.get(path, headers={"Accept-Encoding": "gzip"})
+        assert r.headers.get("content-encoding") == "gzip", path
+    assert "content-encoding" not in client.get("/static/app.js", headers={"Accept-Encoding": "identity"}).headers
+
+
+def test_current_reuses_background_figures_and_matches_queries(data_dir):
+    from zoneinfo import ZoneInfo
+
+    from webapp import queries
+
+    with make_client(data_dir) as c:  # runs the background refresher
+        first = c.get("/api/current").json()
+        conn = db.connect(data_dir / "weather.sqlite3", read_only=True)
+        try:
+            direct = queries.current(conn, "TEST", ZoneInfo("America/New_York"))
+        finally:
+            conn.close()
+        for key in ("range_30d", "rain_weekly", "rain_monthly", "rain_yearly"):
+            assert first[key] == direct[key], key
 
 
 def test_icons_are_served(client):
@@ -312,3 +343,33 @@ def test_daily_cache_keeps_past_days_and_notices_new_old_data(tmp_path):
     ts = now - 60
     db.ingest_reading(conn, parse_upload("ID=K1&tempf=80", ts), ts)
     assert cache.get(conn, "K1", now)[-1]["high"] == 80
+
+
+def test_daily_cache_adds_only_new_days_after_midnight(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from weather_common.parse import parse_upload
+    from webapp import queries
+
+    zone = ZoneInfo("America/New_York")
+    conn = db.connect(tmp_path / "w.sqlite3")
+    db.init_db(conn)
+    day1 = int(datetime(2026, 5, 1, tzinfo=zone).timestamp())
+    now = day1 + 3 * 86400 + 12 * 3600  # noon on May 4
+    for ts in range(day1, now + 2 * 86400, 1800):
+        db.ingest_reading(conn, parse_upload("ID=K1&tempf=50", ts), ts)
+    cache = queries.DailyCache(zone)
+    cache.get(conn, "K1", now)
+    # A change the count check cannot see stays hidden across midnight: the old days were kept...
+    conn.execute("UPDATE hourly SET temp_max = 99 WHERE station_id = 'K1' AND hour_start = ?", (day1 + 3600,))
+    later = cache.get(conn, "K1", now + 2 * 86400)
+    assert later[0]["high"] == 50
+    # ...and the days since the last build were added, matching a full rebuild apart from that change.
+    conn.execute("UPDATE hourly SET temp_max = 50 WHERE station_id = 'K1' AND hour_start = ?", (day1 + 3600,))
+    assert later == queries.daily_summaries(conn, "K1", zone)
+    assert [d["day"] for d in later][-3:] == ["2026-05-04", "2026-05-05", "2026-05-06"]
+    # Older data arriving while the date also moved on still rebuilds everything.
+    ts = day1 + 7200 + 60
+    db.ingest_reading(conn, parse_upload("ID=K1&tempf=70", ts), ts)
+    assert cache.get(conn, "K1", now + 3 * 86400) == queries.daily_summaries(conn, "K1", zone)

@@ -96,7 +96,7 @@ function showBanner(text) {
    load takes longer than LOADING_DELAY ms, so quick loads do not flash. */
 const LOADING_DELAY = 250;
 const loadingTimers = {};
-function loadingStart(name) {
+function loadingStart(name, delay = LOADING_DELAY) {
   clearTimeout(loadingTimers[name]);
   const box = $(`${name}-loading`), title = box.querySelector(".loading-title"), note = box.querySelector(".sub");
   box.dataset.title ??= title.textContent;
@@ -107,7 +107,7 @@ function loadingStart(name) {
     note.textContent = box.dataset.note;
     box.hidden = false;
     $(`${name}-body`).hidden = true;
-  }, LOADING_DELAY);
+  }, delay);
 }
 function loadingDone(name, error) {
   clearTimeout(loadingTimers[name]);
@@ -284,7 +284,7 @@ async function loadCurrent() {
   const sid = state.station, first = state.currentFor !== sid;
   if (first) loadingStart("now");
   try {
-    const data = await api(`/api/current?${q()}`);
+    const data = await (takePrefetch(sid) || api(`/api/current?${q()}`));
     if (sid !== state.station) return;
     state.currentFor = sid;
     state.current = data;
@@ -681,7 +681,27 @@ async function refresh() {
 let resizeTimer;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCharts, 150); });
 
+/* The first load asks for the settings, the station list and the saved station's current
+   conditions at the same time, rather than one after another. */
+let prefetch = null;
+function takePrefetch(sid) {
+  const p = prefetch && prefetch.sid === sid ? prefetch.promise : null;
+  prefetch = null;
+  return p;
+}
+
 async function start() {
+  const view = ["now", "history", "records"].includes(store.get("view", "now")) ? store.get("view", "now") : "now";
+  // Show the saved view's loading message straight away, before any reply arrives.
+  for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `view-${view}`;
+  loadingStart(view, 0);
+  const saved = store.get("station", "");
+  if (saved) {
+    prefetch = { sid: saved, promise: api(`/api/current?${new URLSearchParams({ station: saved })}`) };
+    prefetch.promise.catch(() => { /* reported when used; an unknown station is simply not used */ });
+  }
+  const stations = loadStations();
+  stations.catch(() => { /* reported below */ });
   try {
     const cfg = await api("/api/config");
     state.zone = cfg.timezone;
@@ -695,16 +715,16 @@ async function start() {
   $("from").value = state.from;
   $("to").value = state.to;
   try {
-    await loadStations();
+    await stations;
   } catch (e) {
     $("updated").textContent = e.message;
   }
   if (!state.station) {
-    $("updated").textContent = "No stations yet. Waiting for the first upload.";
+    loadingDone(view);
+    if ($("updated").textContent === "Loading") $("updated").textContent = "No stations yet. Waiting for the first upload.";
   }
   syncRange();
-  const view = store.get("view", "now");
-  setView(["now", "history", "records"].includes(view) ? view : "now");
+  setView(view);
   // The live reading every 5 s; the full current load (30-day ranges, rain totals) every 60 s.
   const updateCurrent = () => (Date.now() - (state.currentAt || 0) > 60000 ? loadCurrent() : loadLive());
   setInterval(() => {
