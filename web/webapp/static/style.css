@@ -174,11 +174,11 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
   .rec td:first-child { white-space: normal; min-width: 6.5em; }
   .rec td small { white-space: normal; }
 }
-/* Daily summary: the Day column stays in place while the other columns scroll sideways.
+/* Records and daily summary: the first column stays in place while the other columns scroll sideways.
    Separate borders keep each cell's bottom line attached to the sticky cell, and the panel
    colour keeps scrolled values from showing through it. */
-.daily { border-collapse: separate; border-spacing: 0; }
-.daily th:first-child, .daily td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel);
+.rec, .daily { border-collapse: separate; border-spacing: 0; }
+.rec tr > :first-child, .daily tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--panel);
   box-shadow: inset -1px 0 0 var(--line); padding-right: 10px; }
 .more { display: none; margin-top: 6px; border: 0; background: none; color: var(--accent); padding: 4px 0; min-height: 30px; font-size: .8rem; }
 @media (max-width: 700px) {
