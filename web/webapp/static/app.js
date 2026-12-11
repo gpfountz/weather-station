@@ -270,7 +270,6 @@ function renderCurrent(c) {
   $("t-rainweek").textContent = `${num(c.rain_weekly, 2)} in`;
   $("t-rainmonth").textContent = `${num(c.rain_monthly, 2)} in`;
   $("t-rainyear").textContent = `${num(c.rain_yearly, 2)} in`;
-  $("t-raintotal").textContent = `${num(c.rain_total, 2)} in`;
   $("t-uv").textContent = num(c.uv, 0);
   $("t-uvlevel").textContent = uvLevel(c.uv);
   $("t-solar").textContent = num(c.solar, 0);

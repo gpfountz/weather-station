@@ -114,7 +114,6 @@ def live(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | No
         "temp_low_today": day["lo"],
         "rain_rate": row["rainin"],
         "rain_daily": row["dailyrainin"],
-        "rain_total": row["totalrainin"],
         "uv": row["uv"],
         "solar": row["solarradiation"],
     }
