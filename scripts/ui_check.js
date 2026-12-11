@@ -41,6 +41,22 @@ const sizes = { narrow: [320, 640], phone: [390, 844], ipad: [820, 1180], deskto
         if (view === "now" && await page.evaluate(() => new Set([...document.querySelectorAll(".kv4 > div")]
           .map((d) => Math.round(d.getBoundingClientRect().top))).size > 1)) fail(`${name} ${scheme}: rain Rate, Week, Month, Year not on one line`);
         await page.screenshot({ path: `${out}/${name}-${scheme}-${view}.png`, fullPage: true });
+        if (view === "records") {
+          // The daily summary's Day column must stay put, and stay opaque, while the table scrolls sideways.
+          await page.waitForSelector("#daily tbody tr", { timeout: 10000 }).catch(() => fail(`${name} ${scheme}: daily summary never loaded`));
+          if (await page.isVisible("#daily-more")) await page.click("#daily-more");
+          const day = await page.evaluate(() => {
+            const box = document.querySelector("#daily-panel .scroll"), cells = [...document.querySelectorAll("#daily tr > :first-child")];
+            const before = cells.map((c) => c.getBoundingClientRect().left);
+            box.scrollLeft = box.scrollWidth;
+            const moved = cells.some((c, i) => Math.abs(c.getBoundingClientRect().left - before[i]) > 1);
+            const clear = cells.some((c) => { const bg = getComputedStyle(c).backgroundColor; return bg === "transparent" || /rgba\(.*, 0\)$/.test(bg); });
+            return { scrolls: box.scrollLeft > 0, moved, clear };
+          });
+          if (day.moved) fail(`${name} ${scheme}: daily summary Day column scrolled away`);
+          if (day.clear) fail(`${name} ${scheme}: daily summary Day column is see-through`);
+          if (day.scrolls) await page.locator("#daily-panel").screenshot({ path: `${out}/${name}-${scheme}-daily-scrolled.png` });
+        }
       }
       if (errors.length) fail(`${name} ${scheme}: ${errors.join("; ")}`);
       await ctx.close();
