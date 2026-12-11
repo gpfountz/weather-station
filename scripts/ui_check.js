@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Greg Pfountz. Free software under the GNU GPL version 3; see LICENSE.
-// Look at the web page at phone, iPad and desktop sizes, light and dark, and fail on
-// horizontal overflow, a wrapped or overlapped header, console errors or empty tiles. Needs Playwright for Node.
+// Look at the web page at narrow (320 px), phone, iPad and desktop sizes, light and dark, and fail on
+// horizontal overflow, a wrapped or overlapped header, rain figures on more than one line, console errors or empty tiles. Needs Playwright for Node.
 //   python scripts/ui_serve.py &   then   node scripts/ui_check.js [outdir]
 const { chromium } = require("playwright");
 const out = process.argv[2] || "/tmp/ws-ui-shots";
-const sizes = { phone: [390, 844], ipad: [820, 1180], desktop: [1440, 900] };
+const sizes = { narrow: [320, 640], phone: [390, 844], ipad: [820, 1180], desktop: [1440, 900] };
 
 (async () => {
   require("fs").mkdirSync(out, { recursive: true });
@@ -38,6 +38,8 @@ const sizes = { phone: [390, 844], ipad: [820, 1180], desktop: [1440, 900] };
         await page.waitForSelector(ready, { timeout: 10000 }).catch(() => fail(`${name} ${scheme}: ${view} never showed ${ready}`));
         await page.waitForTimeout(300);
         if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) fail(`${name} ${scheme} ${view}: horizontal overflow`);
+        if (view === "now" && await page.evaluate(() => new Set([...document.querySelectorAll(".kv4 > div")]
+          .map((d) => Math.round(d.getBoundingClientRect().top))).size > 1)) fail(`${name} ${scheme}: rain Rate, Week, Month, Year not on one line`);
         await page.screenshot({ path: `${out}/${name}-${scheme}-${view}.png`, fullPage: true });
       }
       if (errors.length) fail(`${name} ${scheme}: ${errors.join("; ")}`);

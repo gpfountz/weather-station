@@ -80,7 +80,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
 .kv dd { margin: 0; font-size: .95rem; font-weight: 580; white-space: nowrap; }
 .kv2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .kv3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.kv5 { grid-template-columns: repeat(auto-fit, minmax(4.8rem, 1fr)); }
+.kv4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .kv3 > div:last-child { text-align: right; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
 .pair > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
@@ -110,6 +110,8 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
   .kv dd { font-size: .86rem; }
   .dial { width: 100px; height: 100px; }
 }
+/* Rain Rate, Week, Month and Year stay on one line down to 320 px wide. */
+@media (max-width: 380px) { .kv4 { gap: 4px 6px; } .kv4 dd { font-size: .8rem; } }
 @media (prefers-reduced-motion: reduce) { #compass .arrow { transition: none; } }
 
 /* Thin bars: a gradient, a marker at the current value and an outline for today's range. */
