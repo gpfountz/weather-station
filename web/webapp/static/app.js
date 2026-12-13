@@ -57,7 +57,7 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
    A swipe is ignored when it starts within EDGE px of either side, where Safari uses the swipe for
    back and forward; on a History chart, where a drag moves the cursor (the labels beside the charts
    do take swipes); on a table that scrolls sideways; on a control; with more than one finger; or
-   while the page is zoomed in. A swipe that is mostly vertical scrolls the page.
+   while the page is pinch-zoomed. A swipe that is mostly vertical scrolls the page.
    Add ?debug=swipe to the address to show what each touch did. */
 const VIEWS = ["now", "history", "records"];
 const SWIPE = { EDGE: 24, MIN: 50, SLOPE: 0.6 };
@@ -79,12 +79,15 @@ document.addEventListener("animationend", (e) => e.target.classList?.remove("sli
 document.addEventListener("touchstart", (e) => {
   swipe = null;
   if (e.touches.length !== 1) return swipeLog("start: more than one finger");
-  const t = e.touches[0], scale = window.visualViewport ? window.visualViewport.scale : 1;
+  // Pinch zoom makes the visible area narrower than the page; Safari's page zoom (aA menu) also raises
+  // visualViewport.scale but keeps the two the same width, and swipes should work there.
+  const t = e.touches[0], vv = window.visualViewport;
+  const zoomed = !!vv && vv.width < window.innerWidth - 2, scale = vv ? vv.scale : 1;
   const target = e.target.nodeType === 1 ? e.target : e.target.parentElement;
   const skip = target && target.closest(".stack .plot, .scroll, input, select, textarea, button, a, .tabs");
-  swipeLog(`start x=${Math.round(t.clientX)} y=${Math.round(t.clientY)} w=${window.innerWidth} zoom=${scale.toFixed(2)}`
+  swipeLog(`start x=${Math.round(t.clientX)} y=${Math.round(t.clientY)} w=${window.innerWidth} zoom=${scale.toFixed(2)}${zoomed ? " (pinch-zoomed, ignored)" : ""}`
     + ` on ${target ? target.tagName.toLowerCase() + (target.id ? "#" + target.id : "") : "?"}${skip ? " (ignored)" : ""}`);
-  if (skip || scale > 1.05) return;
+  if (skip || zoomed) return;
   if (t.clientX < SWIPE.EDGE || t.clientX > window.innerWidth - SWIPE.EDGE) return;
   swipe = { x: t.clientX, y: t.clientY };
 }, { passive: true });
