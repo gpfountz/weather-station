@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Greg Pfountz. Free software under the GNU GPL version 3; see LICENSE.
 // Look at the web page at narrow (320 px), phone, iPad and desktop sizes, light and dark, and fail on
-// horizontal overflow, a wrapped or overlapped header, rain figures on more than one line, console errors or empty tiles. Needs Playwright for Node.
+// horizontal overflow, a wrapped or overlapped header, rain figures on more than one line, console errors or empty tiles.
+// Also checks that a sideways swipe on a phone changes view, except on a History chart. Needs Playwright for Node.
 //   python scripts/ui_serve.py &   then   node scripts/ui_check.js [outdir]
 const { chromium } = require("playwright");
 const out = process.argv[2] || "/tmp/ws-ui-shots";
@@ -62,6 +63,28 @@ const sizes = { narrow: [320, 640], phone: [390, 844], ipad: [820, 1180], deskto
       if (errors.length) fail(`${name} ${scheme}: ${errors.join("; ")}`);
       await ctx.close();
     }
+  }
+  // Swipes on an emulated iPhone: left on Now goes to History; left on a History chart (which moves the cursor) stays.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const page = await ctx.newPage();
+    await page.goto("http://127.0.0.1:8099/");
+    await page.evaluate(() => localStorage.setItem("view", "now"));
+    await page.reload();
+    await page.waitForSelector("#g-temp .g-bar");
+    const cdp = await ctx.newCDPSession(page);
+    const swipe = async (x0, x1, y) => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y }] });
+      for (let i = 1; i <= 6; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + (x1 - x0) * i / 6, y }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.waitForTimeout(400);
+      return page.evaluate(() => document.querySelector('.tabs [aria-selected="true"]').dataset.view);
+    };
+    if (await swipe(300, 100, 400) !== "history") fail("phone: swipe left on Now did not open History");
+    await page.waitForSelector("#charts svg path", { timeout: 10000 }).catch(() => {});
+    const y = await page.evaluate(() => { const r = document.querySelector("#row-humidity .plot").getBoundingClientRect(); return r.top + r.height / 2; });
+    if (await swipe(330, 150, y) !== "history") fail("phone: swipe on a History chart changed view");
+    await ctx.close();
   }
   await browser.close();
   console.log(failures ? `${failures} problem(s)` : `ok, screenshots in ${out}`);
