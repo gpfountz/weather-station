@@ -52,13 +52,23 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
 
 // ---------------------------------------------------------------- swipe between views
 /* On touch screens a sideways swipe moves to the next view (swipe left) or the previous one (swipe
-   right), with a short slide. It is ignored when it starts within EDGE px of either side, where Safari
-   uses the swipe for back and forward; on a History chart, where a drag moves the cursor (the labels
-   beside the charts do take swipes); on a table that scrolls sideways; on a control; with more than
-   one finger; or while the page is zoomed in. A swipe that is mostly vertical scrolls the page. */
+   right), with a short slide. The view changes as soon as the finger has moved far enough sideways,
+   so it does not depend on the browser sending the end of the touch (iOS may cancel it instead).
+   A swipe is ignored when it starts within EDGE px of either side, where Safari uses the swipe for
+   back and forward; on a History chart, where a drag moves the cursor (the labels beside the charts
+   do take swipes); on a table that scrolls sideways; on a control; with more than one finger; or
+   while the page is zoomed in. A swipe that is mostly vertical scrolls the page.
+   Add ?debug=swipe to the address to show what each touch did. */
 const VIEWS = ["now", "history", "records"];
-const SWIPE = { EDGE: 28, MIN: 60, MAX_MS: 800 };
+const SWIPE = { EDGE: 24, MIN: 50, SLOPE: 0.6 };
 let swipe = null;
+const swipeLog = new URLSearchParams(location.search).get("debug") === "swipe" ? (() => {
+  const box = document.createElement("pre");
+  box.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:99;margin:0;padding:6px;max-height:30vh;overflow:auto;"
+    + "font:11px/1.3 ui-monospace,monospace;background:rgba(0,0,0,.8);color:#fff;pointer-events:none";
+  document.body.append(box);
+  return (msg) => { box.textContent = `${msg}\n${box.textContent}`.slice(0, 2000); };
+})() : () => {};
 function slideIn(view, dir) {
   const v = $(`view-${view}`);
   v.classList.remove("slide-next", "slide-prev");
@@ -66,30 +76,35 @@ function slideIn(view, dir) {
   v.classList.add(dir > 0 ? "slide-next" : "slide-prev");
 }
 document.addEventListener("animationend", (e) => e.target.classList?.remove("slide-next", "slide-prev"));
-const main = document.querySelector("main");
-main.addEventListener("touchstart", (e) => {
+document.addEventListener("touchstart", (e) => {
   swipe = null;
-  if (e.touches.length !== 1) return;
-  const t = e.touches[0];
+  if (e.touches.length !== 1) return swipeLog("start: more than one finger");
+  const t = e.touches[0], scale = window.visualViewport ? window.visualViewport.scale : 1;
+  const target = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+  const skip = target && target.closest(".stack .plot, .scroll, input, select, textarea, button, a, .tabs");
+  swipeLog(`start x=${Math.round(t.clientX)} y=${Math.round(t.clientY)} w=${window.innerWidth} zoom=${scale.toFixed(2)}`
+    + ` on ${target ? target.tagName.toLowerCase() + (target.id ? "#" + target.id : "") : "?"}${skip ? " (ignored)" : ""}`);
+  if (skip || scale > 1.05) return;
   if (t.clientX < SWIPE.EDGE || t.clientX > window.innerWidth - SWIPE.EDGE) return;
-  if (window.visualViewport && window.visualViewport.scale > 1.01) return;
-  if (e.target.closest(".stack .plot, .scroll, input, select, textarea, button, a")) return;
-  swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
+  swipe = { x: t.clientX, y: t.clientY };
 }, { passive: true });
-main.addEventListener("touchmove", (e) => { if (e.touches.length !== 1) swipe = null; }, { passive: true });
-main.addEventListener("touchcancel", () => { swipe = null; });
-main.addEventListener("touchend", (e) => {
+document.addEventListener("touchmove", (e) => {
   const s = swipe;
+  if (!s) return;
+  if (e.touches.length !== 1) { swipe = null; return; }
+  const t = e.touches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+  if (Math.abs(dy) > 30 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return swipeLog(`move: vertical, dx=${Math.round(dx)} dy=${Math.round(dy)}`); }
+  if (Math.abs(dx) < SWIPE.MIN || Math.abs(dy) > Math.abs(dx) * SWIPE.SLOPE) return;
   swipe = null;
-  if (!s || e.changedTouches.length !== 1) return;
-  const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
-  if (Math.abs(dx) < SWIPE.MIN || Math.abs(dy) > Math.abs(dx) / 2 || Date.now() - s.at > SWIPE.MAX_MS) return;
   const dir = dx < 0 ? 1 : -1, next = VIEWS[VIEWS.indexOf(state.view) + dir];
+  swipeLog(`move: swipe ${dir > 0 ? "left" : "right"} dx=${Math.round(dx)} dy=${Math.round(dy)} -> ${next || "no more views"}`);
   if (!next) return;
   closeMenu();
   setView(next);
   slideIn(next, dir);
 }, { passive: true });
+document.addEventListener("touchend", () => { if (swipe) swipeLog("end: not far enough sideways"); swipe = null; }, { passive: true });
+document.addEventListener("touchcancel", () => { if (swipe) swipeLog("cancel: the browser took the touch"); swipe = null; }, { passive: true });
 
 // ---------------------------------------------------------------- header fit
 /* The station name and the update time stay on one line. If that line and the Now / History /
