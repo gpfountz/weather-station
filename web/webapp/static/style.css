@@ -82,10 +82,14 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
 .kv3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .kv4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .kv3 > div:last-child { text-align: right; }
+/* Labels sit on the bottom of their row, so values side by side line up even when one label wraps. */
+.kv > div { display: flex; flex-direction: column; justify-content: flex-end; }
+.pair .kv { margin-top: auto; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
 .pair > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .wind-top { display: flex; align-items: center; gap: 12px; }
-.wind-top .kv { flex: 1; }
+.wind-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.wind-dir { margin: 0; font-size: .86rem; font-weight: 600; }
 .dial { position: relative; width: 112px; height: 112px; flex: none; }
 #compass { width: 100%; height: 100%; display: block; }
 #compass .ring { fill: none; stroke: var(--line); stroke-width: 2; }
@@ -110,8 +114,14 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
   .kv dd { font-size: .86rem; }
   .dial { width: 100px; height: 100px; }
 }
-/* Rain Rate, Week, Month and Year stay on one line down to 320 px wide. */
-@media (max-width: 380px) { .kv4 { gap: 4px 6px; } .kv4 dd { font-size: .8rem; } }
+/* Rain Rate, Week, Month and Year, and the three wind speeds, stay on one line down to 320 px wide. */
+@media (max-width: 380px) {
+  .kv4, .wind-info .kv3 { gap: 4px 6px; }
+  .kv4 dd, .wind-info .kv3 dd { font-size: .8rem; }
+  .wind-top { gap: 8px; }
+  .dial { width: 86px; height: 86px; }
+  .dial-value { font-size: 1.15rem; }
+}
 @media (prefers-reduced-motion: reduce) { #compass .arrow { transition: none; } }
 
 /* Thin bars: a gradient, a marker at the current value and an outline for today's range. */

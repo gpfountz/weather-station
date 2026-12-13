@@ -258,7 +258,6 @@ function renderCurrent(c) {
   $("t-gust").textContent = `${num(c.gust)} mph`;
   $("t-windmax").textContent = `${num(c.wind_max_today)} mph`;
   $("t-gustmax").textContent = `${num(c.gust_today)} mph`;
-  $("t-gust30").textContent = `${num((c.range_30d || {}).gust_max)} mph`;
   drawCompass(c.wind_dir);
   $("t-baro").textContent = num(c.pressure, 2);
   $("t-arrow").textContent = TREND_ARROW[c.pressure_trend] || "";
