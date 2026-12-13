@@ -44,7 +44,6 @@ const sizes = { narrow: [320, 640], phone: [390, 844], ipad: [820, 1180], deskto
         if (view === "records") {
           // The first column of Records and of the daily summary must stay put, and stay opaque, while the table scrolls sideways.
           await page.waitForSelector("#daily tbody tr", { timeout: 10000 }).catch(() => fail(`${name} ${scheme}: daily summary never loaded`));
-          if (await page.isVisible("#daily-more")) await page.click("#daily-more");
           for (const [label, id] of [["records", "records"], ["daily summary", "daily"]]) {
             const col = await page.evaluate((id) => {
               const table = document.getElementById(id), box = table.closest(".scroll"), cells = [...table.querySelectorAll("tr > :first-child")];
