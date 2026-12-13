@@ -633,7 +633,7 @@ async function showRecords(sid) {
   $("records").innerHTML = `<caption class="sr">Records for this month, this year and all time</caption>${head}<tbody>${rows}</tbody>`;
   await loadDaily($("month").value || undefined);
 }
-// The daily summary. On phones it starts with the first week and the main columns; "Show all" opens the rest.
+// The daily summary: every day of the month and every column, on all screen sizes.
 async function loadDaily(month) {
   const d = await api(`/api/daily?${q(month ? { month } : {})}`);
   const sel = $("month");
@@ -644,10 +644,8 @@ async function loadDaily(month) {
     + `<td class="opt">${num(r.wind_avg)}</td><td>${num(r.rain, 2)}</td><td class="opt">${num(r.baro_lo, 2)}–${num(r.baro_hi, 2)}</td><td class="opt">${num(r.uv_max, 0)}</td></tr>`).join("");
   $("daily").innerHTML = `<caption class="sr">Daily summary for ${monthLabel(d.month)}</caption><thead><tr><th>Day</th><th>High °F</th><th>Low °F</th><th class="opt">Avg °F</th>`
     + `<th>Gust mph</th><th class="opt">Wind mph</th><th>Rain in</th><th class="opt">Baro inHg</th><th class="opt">UV</th></tr></thead><tbody>${rows}</tbody>`;
-  $("daily-more").textContent = `Show all ${d.days.length} days, with average temperature, wind, pressure and UV`;
 }
 $("month").addEventListener("change", () => loadDaily($("month").value));
-$("daily-more").addEventListener("click", () => $("daily-panel").classList.add("full"));
 
 // ---------------------------------------------------------------- stations and refresh
 async function loadStations() {
