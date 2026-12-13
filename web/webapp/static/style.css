@@ -213,3 +213,11 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
 .loading.failed .loading-title { color: var(--warn); }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+
+/* Swiping between views (app.js): the new view slides in from the side the finger moved away from. */
+main { overflow-x: clip; }
+.view.slide-next { animation: slide-next .22s ease-out; }
+.view.slide-prev { animation: slide-prev .22s ease-out; }
+@keyframes slide-next { from { transform: translateX(28%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes slide-prev { from { transform: translateX(-28%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .view.slide-next, .view.slide-prev { animation: none; } }

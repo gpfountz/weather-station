@@ -50,6 +50,47 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
   closeMenu();
 });
 
+// ---------------------------------------------------------------- swipe between views
+/* On touch screens a sideways swipe moves to the next view (swipe left) or the previous one (swipe
+   right), with a short slide. It is ignored when it starts within EDGE px of either side, where Safari
+   uses the swipe for back and forward; on a History chart, where a drag moves the cursor (the labels
+   beside the charts do take swipes); on a table that scrolls sideways; on a control; with more than
+   one finger; or while the page is zoomed in. A swipe that is mostly vertical scrolls the page. */
+const VIEWS = ["now", "history", "records"];
+const SWIPE = { EDGE: 28, MIN: 60, MAX_MS: 800 };
+let swipe = null;
+function slideIn(view, dir) {
+  const v = $(`view-${view}`);
+  v.classList.remove("slide-next", "slide-prev");
+  void v.offsetWidth; // restart the animation if one is still running
+  v.classList.add(dir > 0 ? "slide-next" : "slide-prev");
+}
+document.addEventListener("animationend", (e) => e.target.classList?.remove("slide-next", "slide-prev"));
+const main = document.querySelector("main");
+main.addEventListener("touchstart", (e) => {
+  swipe = null;
+  if (e.touches.length !== 1) return;
+  const t = e.touches[0];
+  if (t.clientX < SWIPE.EDGE || t.clientX > window.innerWidth - SWIPE.EDGE) return;
+  if (window.visualViewport && window.visualViewport.scale > 1.01) return;
+  if (e.target.closest(".stack .plot, .scroll, input, select, textarea, button, a")) return;
+  swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
+}, { passive: true });
+main.addEventListener("touchmove", (e) => { if (e.touches.length !== 1) swipe = null; }, { passive: true });
+main.addEventListener("touchcancel", () => { swipe = null; });
+main.addEventListener("touchend", (e) => {
+  const s = swipe;
+  swipe = null;
+  if (!s || e.changedTouches.length !== 1) return;
+  const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+  if (Math.abs(dx) < SWIPE.MIN || Math.abs(dy) > Math.abs(dx) / 2 || Date.now() - s.at > SWIPE.MAX_MS) return;
+  const dir = dx < 0 ? 1 : -1, next = VIEWS[VIEWS.indexOf(state.view) + dir];
+  if (!next) return;
+  closeMenu();
+  setView(next);
+  slideIn(next, dir);
+}, { passive: true });
+
 // ---------------------------------------------------------------- header fit
 /* The station name and the update time stay on one line. If that line and the Now / History /
    Records switch do not fit side by side, the switch folds into a menu button. The check runs
