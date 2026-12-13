@@ -60,7 +60,7 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
    while the page is pinch-zoomed. A swipe that is mostly vertical scrolls the page.
    Add ?debug=swipe to the address to show what each touch did. */
 const VIEWS = ["now", "history", "records"];
-const SWIPE = { EDGE: 24, MIN: 50, SLOPE: 0.6 };
+const SWIPE = { EDGE: 24, MIN: 100, SLOPE: 0.6 };
 let swipe = null;
 const swipeLog = new URLSearchParams(location.search).get("debug") === "swipe" ? (() => {
   const box = document.createElement("pre");
