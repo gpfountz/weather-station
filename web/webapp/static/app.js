@@ -325,9 +325,9 @@ function renderCurrent(c) {
   $("t-trendv").textContent = ch === null || ch === undefined ? "--" : `${ch > 0 ? "+" : ""}${ch.toFixed(2)} inHg`;
   $("t-rainday").textContent = num(c.rain_daily, 2);
   $("t-rainrate").textContent = `${num(c.rain_rate, 2)} in/h`;
+  $("t-rain3day").textContent = `${num(c.rain_3day, 2)} in`;
   $("t-rainweek").textContent = `${num(c.rain_weekly, 2)} in`;
   $("t-rainmonth").textContent = `${num(c.rain_monthly, 2)} in`;
-  $("t-rainyear").textContent = `${num(c.rain_yearly, 2)} in`;
   $("t-uv").textContent = num(c.uv, 0);
   $("t-uvlevel").textContent = uvLevel(c.uv);
   $("t-solar").textContent = num(c.solar, 0);
