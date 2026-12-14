@@ -34,6 +34,42 @@ tests/
 
 The page follows the device's light or dark setting, shows imperial units and America/New_York times, and remembers the chosen station in the browser. `hide_test_station = true` in `config.toml` hides the TEST station.
 
+### Screenshots
+
+Taken from the synthetic TEST station (see below) with `node scripts/readme_shots.js` while `scripts/ui_serve.py` runs.
+
+Desktop, Now:
+
+<p>
+  <img src="docs/images/desktop-light.png" alt="Now view on a desktop browser, light mode" width="49%">
+  <img src="docs/images/desktop-dark.png" alt="Now view on a desktop browser, dark mode" width="49%">
+</p>
+
+iPad, Now:
+
+<p>
+  <img src="docs/images/ipad-light.png" alt="Now view on an iPad, light mode" width="49%">
+  <img src="docs/images/ipad-dark.png" alt="Now view on an iPad, dark mode" width="49%">
+</p>
+
+iPhone, Now:
+
+<p>
+  <img src="docs/images/iphone-light.png" alt="Now view on an iPhone, light mode" width="32%">
+  <img src="docs/images/iphone-dark.png" alt="Now view on an iPhone, dark mode" width="32%">
+</p>
+
+Desktop, History (last month) and Records:
+
+<p>
+  <img src="docs/images/desktop-history-light.png" alt="History view, last month, light mode" width="49%">
+  <img src="docs/images/desktop-history-dark.png" alt="History view, last month, dark mode" width="49%">
+</p>
+<p>
+  <img src="docs/images/desktop-records-light.png" alt="Records view, light mode" width="49%">
+  <img src="docs/images/desktop-records-dark.png" alt="Records view, dark mode" width="49%">
+</p>
+
 ## TEST station
 
 `python -m weather_common.testdata` creates synthetic data for the station `TEST`, which is never forwarded to Weather Underground and never fails a health check:
@@ -78,7 +114,7 @@ python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-
 .venv/bin/python -m pytest
 ```
 
-To look at the page at phone, iPad and desktop sizes (needs Node and Playwright): `python scripts/ui_serve.py &` then `node scripts/ui_check.js`. Screenshots go to `/tmp/ws-ui-shots`.
+To look at the page at phone, iPad and desktop sizes (needs Node and Playwright): `python scripts/ui_serve.py &` then `node scripts/ui_check.js`. Screenshots go to `/tmp/ws-ui-shots`. `node scripts/readme_shots.js` retakes the README screenshots in `docs/images`; compress them afterwards (for example `pngquant --ext .png --force docs/images/*.png`).
 
 ## Deploying
 
