@@ -1,6 +1,6 @@
 # weather-station
 
-A receiver, database and web page for an Ambient Weather WS2902 station, run in Docker on a Synology DiskStation.
+A receiver, database and web page for an Ambient Weather station, run in Docker on a Synology DiskStation.
 
 The console's "Customized" upload is pointed at this service instead of Weather Underground. The receiver:
 
@@ -26,7 +26,7 @@ tests/
 
 ## Web page
 
-`http://<nas>:8091/` (behind Caddy as `weatherstationweb.home.pfountz.com`). Three views:
+`http://<nas>:8091/` (or behind a reverse proxy such as Caddy, e.g. `weather.example.lan`). Three views:
 
 - **Now**: one compact panel of six cells: temperature with feels like and today's high and low; humidity and dew point; wind compass with the speed in its centre, gust and today's tops with the time each was reached; rain (today, rate, and the last 3 days, 7 days and 30 days, which match the History rain charts); pressure and 3 hour trend; UV and solar. The same order (temperature, wind, rain, pressure, sun) runs through History and Records. Each reading has a thin bar with a marker for now and an outline for today's range; hovering a bar shows its scale. The newest reading refreshes every 5 seconds; the 30-day ranges and rain totals every minute. Indoor and second-sensor readings are stored but never shown.
 - **History**: one stack of narrow charts on a shared time axis, with one cursor that shows every reading at the same moment, for 24 h, 3 d, 5 d, 7 d, 14 d, 1 month, 3 months, 6 months, 1 year, 2 years, all, or a custom date range, with a CSV download of the same range. The rain chart shows the running total and the rain rate on its own scale. Up to 3 days shows one point per minute, up to 7 days 5 minute averages, up to 45 days hourly summaries, beyond that daily summaries.
