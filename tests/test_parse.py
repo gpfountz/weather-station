@@ -51,7 +51,7 @@ def test_the_password_is_kept_for_checking_but_never_shown():
 
 
 def test_station_id_is_upper_cased():
-    assert parse_upload("ID=kvabentm9", 0.0).station_id == "KVABENTM9"
+    assert parse_upload("ID=ktest1", 0.0).station_id == "KTEST1"
 
 
 def test_explicit_dateutc_is_used():

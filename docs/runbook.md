@@ -130,10 +130,10 @@ sudo docker exec weather-station-proxy id
 ls -ln data data/weather.sqlite3*
 ```
 
-The user comes from `WS_UID` and `WS_GID` in `config/.env`, else from the user who ran `sudo`. On this DiskStation that is `WS_UID=1026` and `WS_GID=100`; setting them explicitly in `config/.env` is the safest. To repair:
+The user comes from `WS_UID` and `WS_GID` in `config/.env`, else from the user who ran `sudo`. On a Synology the first user created is usually uid 1026 in group 100 (`users`); check yours with `id` and set them explicitly in `config/.env`, which is the safest. To repair:
 
 ```
-printf 'WS_UID=1026\nWS_GID=100\n' >> config/.env     # only if not already there
+printf 'WS_UID=%s\nWS_GID=%s\n' "$(id -u)" "$(id -g)" >> config/.env   # only if not already there
 sudo ./scripts/deploy_all.sh                           # recreates the containers as that user and fixes data/
 ```
 

@@ -29,7 +29,7 @@ wu_port = 0
 # left out of the overall /health result.
 local_only_stations = ["TEST"]
 # Only these station IDs are accepted. Empty (the default) accepts any ID and registers it on
-# first upload; fill it in to lock the receiver down, e.g. ["KVABENTM9", "TEST"].
+# first upload; fill it in to lock the receiver down, e.g. ["KEXAMPLE1", "TEST"].
 # Station keys (the PASSWORD each console must send) go in .env as WS_STATION_KEYS, not here.
 allowed_stations = []
 # The most stations that will be registered. Uploads from further new IDs are refused.

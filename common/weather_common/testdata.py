@@ -48,7 +48,7 @@ log = logging.getLogger(__name__)
 
 STATION_ID = "TEST"
 SOURCE = "testdata"
-LAT, LON = 38.9, -78.3
+LAT, LON = 40.0, -95.0  # a neutral spot in the central US; only shapes the sun curve
 EPOCH_DATE = date(2020, 1, 1)  # the total rain counter counts from here
 
 # Edge-case days: ordinal % modulus == residue. All moduli are at most 365, so every case

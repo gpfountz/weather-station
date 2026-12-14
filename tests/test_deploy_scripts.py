@@ -228,6 +228,12 @@ def test_refuses_to_run_when_a_check_fails_and_touches_nothing(env, extra, messa
     assert not any("merge" in line for line in calls(log))
 
 
+def test_another_host_name_can_be_allowed(env):
+    root, environment, log = env
+    result = run(root, environment, "deploy_proxy.sh", STUB_HOSTNAME="nas", WS_EXPECTED_HOSTNAME="nas")
+    assert result.returncode == 0, result.stderr + result.stdout
+
+
 def test_refuses_when_this_is_not_dsm(env):
     root, environment, log = env
     result = run(root, environment, "deploy_proxy.sh", WS_SYNOINFO="/nonexistent/synoinfo.conf")
@@ -282,8 +288,8 @@ def test_git_runs_as_the_sudo_user_so_their_deploy_key_is_used(env):
     sudo = Path(environment["PATH"].split(":")[0]) / "sudo"
     sudo.write_text('#!/bin/bash\necho "sudo $*" >> "$STUB_LOG"\nshift 2\nexec "$@"\n')
     sudo.chmod(0o755)
-    assert run(root, environment, "deploy_proxy.sh", SUDO_USER="greg").returncode == 0
-    assert any(line.startswith("sudo -u greg git") for line in calls(log))
+    assert run(root, environment, "deploy_proxy.sh", SUDO_USER="deployer").returncode == 0
+    assert any(line.startswith("sudo -u deployer git") for line in calls(log))
 
 
 def history(root, service, *tags):
@@ -406,7 +412,7 @@ def test_quoted_or_windows_style_ids_in_env_still_work(env, line):
 
 def test_a_non_numeric_id_stops_the_deploy_before_anything_changes(env):
     root, environment, log = env
-    (root / "config" / ".env").write_text("BIND_ADDR=127.0.0.1\nWS_UID=greg\nWS_GID=100\n")
+    (root / "config" / ".env").write_text("BIND_ADDR=127.0.0.1\nWS_UID=deployer\nWS_GID=100\n")
     result = run(root, environment, "deploy_proxy.sh")
     assert result.returncode != 0 and "must be numbers" in result.stderr
     assert not any(" up " in line or line.startswith("chown") for line in calls(log))

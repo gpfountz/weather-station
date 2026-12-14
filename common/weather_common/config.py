@@ -151,7 +151,7 @@ def _flatten(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def parse_station_keys(text: str) -> tuple[tuple[str, str], ...]:
-    """WS_STATION_KEYS: comma-separated STATION:KEY pairs, e.g. "KVABENTM9:abc123,TEST:test".
+    """WS_STATION_KEYS: comma-separated STATION:KEY pairs, e.g. "KEXAMPLE1:abc123,TEST:test".
     The key is everything after the first colon. Station IDs are matched in upper case."""
     pairs = []
     for item in text.split(","):

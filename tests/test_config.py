@@ -27,7 +27,7 @@ def test_sections_and_flat_keys_both_work(tmp_path):
     f.write_text('[receiver]\nport = 9000\n[retry]\nretry_window_s = 60\n[web]\nhide_test_station = true\nlocal_only_stations = ["TEST", "DEMO"]\n')
     cfg = load_config(f)
     assert cfg.port == 9000 and cfg.retry_window_s == 60 and cfg.hide_test_station
-    assert cfg.is_local_only("DEMO") and not cfg.is_local_only("KVABENTM9")
+    assert cfg.is_local_only("DEMO") and not cfg.is_local_only("KTEST1")
 
 
 def test_unknown_setting_is_an_error(tmp_path):
@@ -43,14 +43,14 @@ def test_data_dir_comes_from_the_environment(tmp_path, monkeypatch):
 
 
 def test_station_keys_come_from_the_environment_and_never_show(tmp_path, monkeypatch):
-    monkeypatch.setenv("WS_STATION_KEYS", " kvabentm9:abc:def , TEST:t ")
+    monkeypatch.setenv("WS_STATION_KEYS", " ktest1:abc:def , TEST:t ")
     cfg = load_config(tmp_path / "nope.toml")
-    assert cfg.station_key("KVABENTM9") == "abc:def" and cfg.station_key("TEST") == "t"
+    assert cfg.station_key("KTEST1") == "abc:def" and cfg.station_key("TEST") == "t"
     assert cfg.station_key("OTHER") is None
     assert "abc" not in repr(cfg)
 
 
-@pytest.mark.parametrize("bad", ["KVABENTM9", ":abc", "KVABENTM9:"])
+@pytest.mark.parametrize("bad", ["KTEST1", ":abc", "KTEST1:"])
 def test_malformed_station_keys_are_an_error(tmp_path, monkeypatch, bad):
     monkeypatch.setenv("WS_STATION_KEYS", bad)
     with pytest.raises(ValueError, match="WS_STATION_KEYS"):
@@ -75,8 +75,8 @@ def test_the_forwarding_port_follows_the_scheme(tmp_path):
 
 def test_station_lists_are_upper_cased(tmp_path):
     f = tmp_path / "c.toml"
-    f.write_text('allowed_stations = ["kvabentm9"]\n')
-    assert load_config(f).allowed_stations == ("KVABENTM9",)
+    f.write_text('allowed_stations = ["ktest1"]\n')
+    assert load_config(f).allowed_stations == ("KTEST1",)
 
 
 @pytest.mark.parametrize(("scheme", "port", "used"), [("https", 80, 443), ("http", 443, 80), ("https", 8443, 8443)])
