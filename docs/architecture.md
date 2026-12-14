@@ -5,7 +5,7 @@ How the weather station service fits together, and why it is built the way it is
 ## The flow
 
 ```
-Ambient WS2902 console ──HTTP GET once a minute──▶ receiver (weather-station-proxy, :8090)
+Ambient Weather console ─HTTP GET once a minute──▶ receiver (weather-station-proxy, :8090)
    (IoT VLAN, Wi-Fi)                                   │ 1. replies "success" at once
                                                        ├─▶ database worker ──▶ SQLite (data/weather.sqlite3)
                                                        └─▶ forwarding worker ──▶ Weather Underground (unchanged request)
