@@ -111,6 +111,24 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
     assert c["gust_today"] >= c["gust"] - 0.001 or c["gust_today"] >= 0
 
 
+def test_top_wind_and_gust_times_are_today_and_match_the_values(client, data_dir):
+    from zoneinfo import ZoneInfo
+
+    from weather_common.derived import local_day_start
+
+    c = client.get("/api/current").json()
+    conn = db.connect(data_dir / "weather.sqlite3", read_only=True)
+    try:
+        for value_key, ts_key, column in (("wind_max_today", "wind_max_today_ts", "windspeedmph"),
+                                          ("gust_today", "gust_today_ts", "windgustmph")):
+            when = c[ts_key]
+            assert local_day_start(c["ts"], ZoneInfo("America/New_York")) <= when <= c["ts"]
+            row = conn.execute(f"SELECT {column} AS v FROM readings WHERE station_id = 'TEST' AND ts = ?", (when,)).fetchone()
+            assert row["v"] == c[value_key]
+    finally:
+        conn.close()
+
+
 def test_live_is_the_newest_reading_without_the_slow_figures(client):
     full = client.get("/api/current").json()
     live = client.get("/api/live").json()
@@ -206,11 +224,30 @@ def test_wind_direction_average_wraps_through_north(data_dir):
 
 def test_records_cover_the_edge_cases(client):
     r = client.get("/api/records").json()
-    assert set(r) == {"month", "year", "all"}
+    assert set(r) == {"week", "month", "year", "all"}
     allr = r["all"]
     assert allr["hottest"]["value"] > allr["coldest"]["value"]
     assert allr["strongest_gust"]["value"] >= 20
     assert allr["wettest_day"]["value"] > 0 and allr["days"] >= 40
+
+
+def test_records_week_is_the_calendar_week_from_sunday():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from webapp import queries
+
+    zone = ZoneInfo("America/New_York")
+    days = [{"day": f"2026-12-{n:02d}", "start": 0, "high": n, "high_at": None, "low": n, "low_at": None,
+             "rain": 0.1, "gust": n, "gust_at": None, "baro_hi": 30, "baro_lo": 29, "uv_max": 1} for n in range(1, 14)]
+    # Saturday Dec 12, 11 PM local: the week began Sunday Dec 6.
+    sat = datetime(2026, 12, 12, 23, tzinfo=zone).timestamp()
+    week = queries.records(days[:12], zone, now=sat)["week"]
+    assert week["days"] == 12 - 6 + 1 and week["coldest"]["day"] == "2026-12-06"
+    # Sunday Dec 13, just after midnight local: a new week with one day so far.
+    sun = datetime(2026, 12, 13, 0, 5, tzinfo=zone).timestamp()
+    week = queries.records(days, zone, now=sun)["week"]
+    assert week["days"] == 1 and week["hottest"]["day"] == "2026-12-13"
 
 
 def test_daily_table_by_month(client):

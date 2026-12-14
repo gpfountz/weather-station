@@ -79,6 +79,16 @@ def live(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | No
         "WHERE station_id = ? AND ts >= ? AND ts <= ?",
         (station, day_start, ts),
     ).fetchone()
+    def first_at(column: str, value: float | None) -> int | None:
+        """When today's top value was first reached."""
+        if value is None:
+            return None
+        hit = conn.execute(
+            f"SELECT MIN(ts) AS ts FROM readings WHERE station_id = ? AND ts >= ? AND ts <= ? AND {column} >= ?",
+            (station, day_start, ts, value),
+        ).fetchone()
+        return hit["ts"] if hit else None
+
     earlier = conn.execute(
         "SELECT baromin FROM readings WHERE station_id = ? AND ts BETWEEN ? AND ? AND baromin IS NOT NULL "
         "ORDER BY ABS(ts - ?) LIMIT 1",
@@ -99,6 +109,8 @@ def live(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | No
         "gust": row["windgustmph"],
         "gust_today": day["gust"],
         "wind_max_today": day["wind"],
+        "wind_max_today_ts": first_at("windspeedmph", day["wind"]),
+        "gust_today_ts": first_at("windgustmph", day["gust"]),
         "wind_min_today": day["wind_lo"],
         "gust_min_today": day["gust_lo"],
         "wind_dir": row["winddir"],
@@ -481,10 +493,15 @@ def _best(days: list[dict], key: str, at: str | None, largest: bool) -> dict | N
 
 
 def records(days: list[dict], zone: ZoneInfo, now: float | None = None) -> dict:
-    """Records for this month, this year and all time, from the daily summaries."""
+    """Records for this week, this month, this year and all time, from the daily summaries.
+
+    Every period is a calendar one in the station's time zone; the week starts on Sunday.
+    """
     now_local = datetime.fromtimestamp(time.time() if now is None else now, zone)
     month, year = now_local.strftime("%Y-%m"), now_local.strftime("%Y")
+    sunday = (now_local.date() - timedelta(days=(now_local.weekday() + 1) % 7)).isoformat()
     scopes = {
+        "week": [d for d in days if d["day"] >= sunday],
         "month": [d for d in days if d["day"].startswith(month)],
         "year": [d for d in days if d["day"].startswith(year)],
         "all": days,

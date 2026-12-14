@@ -303,6 +303,13 @@ function updatedText(ts) {
   const day = (t) => fmtDate(t, { year: "numeric", month: "numeric", day: "numeric" });
   return `Updated ${day(ts) === day(Date.now() / 1000) ? fmtDate(ts, { hour: "numeric", minute: "2-digit" }) : fmtFull(ts)}`;
 }
+// When a top value happened: "2:14 PM" for today, "Dec 13 2:14 PM" for an older reading.
+function topAt(ts) {
+  if (ts === null || ts === undefined) return "\u00a0";
+  const day = (t) => fmtDate(t, { year: "numeric", month: "numeric", day: "numeric" });
+  const time = fmtDate(ts, { hour: "numeric", minute: "2-digit" });
+  return day(ts) === day(Date.now() / 1000) ? time : `${fmtDate(ts, { month: "short", day: "numeric" })} ${time}`;
+}
 function renderCurrent(c) {
   $("t-temp").textContent = num(c.temp);
   $("t-feels").textContent = `${num(c.feels_like)}°`;
@@ -317,6 +324,8 @@ function renderCurrent(c) {
   $("t-gust").textContent = `${num(c.gust)} mph`;
   $("t-windmax").textContent = `${num(c.wind_max_today)} mph`;
   $("t-gustmax").textContent = `${num(c.gust_today)} mph`;
+  $("t-windmax-at").textContent = topAt(c.wind_max_today_ts);
+  $("t-gustmax-at").textContent = topAt(c.gust_today_ts);
   drawCompass(c.wind_dir);
   $("t-baro").textContent = num(c.pressure, 2);
   $("t-arrow").textContent = TREND_ARROW[c.pressure_trend] || "";
@@ -657,7 +666,7 @@ async function loadHistory() {
 }
 
 // ---------------------------------------------------------------- records and daily table
-// The unit sits in the row name, so the three value columns fit on a phone. Rows run temperature, wind,
+// The unit sits in the row name, so the four value columns fit on a phone. Rows run temperature, wind,
 // rain ("rain_total" marks where the period's rain total goes), pressure, UV.
 const RECORD_ROWS = [
   ["hottest", "Hottest", (v) => `${num(v)}°`, true], ["coldest", "Coldest", (v) => `${num(v)}°`, true],
@@ -665,7 +674,8 @@ const RECORD_ROWS = [
   ["highest_pressure", "High pressure, inHg", (v) => num(v, 2), false], ["lowest_pressure", "Low pressure, inHg", (v) => num(v, 2), false],
   ["highest_uv", "Highest UV", (v) => num(v, 0), false],
 ];
-const SCOPES = [["month", "This month"], ["year", "This year"], ["all", "All time"]];
+// [scope, heading, short heading for phones]
+const SCOPES = [["week", "This week", "Week"], ["month", "This month", "Month"], ["year", "This year", "Year"], ["all", "All time", "All time"]];
 const dayLabel = (iso) => fmtDate(Date.parse(`${iso}T12:00:00Z`) / 1000, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const monthLabel = (ym) => fmtDate(Date.parse(`${ym}-15T12:00:00Z`) / 1000, { month: "long", year: "numeric", timeZone: "UTC" });
 // When a record was set, short: "Dec 10, 3 PM" this year, "Jan 16, 2025, 3 AM" before it.
@@ -697,7 +707,7 @@ async function showRecords(sid) {
   const rec = await api(`/api/records?${q()}`);
   if (sid !== state.station) return;
   // One table: a row per record, a column per period, with the date under each value.
-  const head = `<thead><tr><th><span class="sr">Record</span></th>${SCOPES.map(([, label]) => `<th>${label}</th>`).join("")}</tr></thead>`;
+  const head = `<thead><tr><th><span class="sr">Record</span></th>${SCOPES.map(([, label, short]) => `<th><span class="long">${label}</span><span class="short">${short}</span></th>`).join("")}</tr></thead>`;
   const rain = `<tr><td>Rain total, in</td>${SCOPES.map(([scope]) => `<td>${num(rec[scope].rain_total, 2)}<small>${rec[scope].days} days</small></td>`).join("")}</tr>`;
   const rows = RECORD_ROWS.map((row) => {
     if (row === "rain_total") return rain;
@@ -707,7 +717,7 @@ async function showRecords(sid) {
       return e ? `<td>${f(e.value)}<small>${whenLabel(e, withTime)}</small></td>` : "<td>--</td>";
     }).join("")}</tr>`;
   }).join("");
-  $("records").innerHTML = `<caption class="sr">Records for this month, this year and all time</caption>${head}<tbody>${rows}</tbody>`;
+  $("records").innerHTML = `<caption class="sr">Records for this week, this month, this year and all time</caption>${head}<tbody>${rows}</tbody>`;
   await loadDaily($("month").value || undefined);
 }
 // The daily summary: every day of the month and every column, on all screen sizes.
