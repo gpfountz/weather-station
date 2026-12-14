@@ -218,7 +218,7 @@ def test_unsent_forwards_survive_a_restart(cfg, wu):
 def test_bad_requests_are_rejected_and_not_queued(cfg, wu):
     with TestClient(create_app(cfg)) as client:
         r = client.get(f"{UPLOAD_PATH}?tempf=50")
-        assert r.status_code == 400
+        assert r.status_code == 400 and r.text == "bad request: missing or invalid station ID\n"
         assert client.get("/nope").status_code == 404
         time.sleep(0.2)
     assert readings(cfg) == [] and wu.requests == []

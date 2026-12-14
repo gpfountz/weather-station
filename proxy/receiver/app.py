@@ -60,8 +60,9 @@ def create_app(cfg: Config) -> FastAPI:
         received_at = time.time()
         try:
             parsed = parse_upload(raw_query, received_at, cfg.max_clock_skew_s)
-        except BadUpload as exc:
-            return PlainTextResponse(f"bad request: {exc}\n", status_code=400)
+        except BadUpload:
+            # A fixed reply: exception text never goes back to the client.
+            return PlainTextResponse("bad request: missing or invalid station ID\n", status_code=400)
         refusal = request.app.state.receiver.refusal(parsed.station_id, parsed.password)
         if refusal:
             return PlainTextResponse(f"refused: {refusal}\n", status_code=403)
