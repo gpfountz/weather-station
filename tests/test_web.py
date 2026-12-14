@@ -111,6 +111,24 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
     assert c["gust_today"] >= c["gust"] - 0.001 or c["gust_today"] >= 0
 
 
+def test_top_wind_and_gust_times_are_today_and_match_the_values(client, data_dir):
+    from zoneinfo import ZoneInfo
+
+    from weather_common.derived import local_day_start
+
+    c = client.get("/api/current").json()
+    conn = db.connect(data_dir / "weather.sqlite3", read_only=True)
+    try:
+        for value_key, ts_key, column in (("wind_max_today", "wind_max_today_ts", "windspeedmph"),
+                                          ("gust_today", "gust_today_ts", "windgustmph")):
+            when = c[ts_key]
+            assert local_day_start(c["ts"], ZoneInfo("America/New_York")) <= when <= c["ts"]
+            row = conn.execute(f"SELECT {column} AS v FROM readings WHERE station_id = 'TEST' AND ts = ?", (when,)).fetchone()
+            assert row["v"] == c[value_key]
+    finally:
+        conn.close()
+
+
 def test_live_is_the_newest_reading_without_the_slow_figures(client):
     full = client.get("/api/current").json()
     live = client.get("/api/live").json()
