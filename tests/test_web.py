@@ -201,11 +201,30 @@ def test_wind_direction_average_wraps_through_north(data_dir):
 
 def test_records_cover_the_edge_cases(client):
     r = client.get("/api/records").json()
-    assert set(r) == {"month", "year", "all"}
+    assert set(r) == {"week", "month", "year", "all"}
     allr = r["all"]
     assert allr["hottest"]["value"] > allr["coldest"]["value"]
     assert allr["strongest_gust"]["value"] >= 20
     assert allr["wettest_day"]["value"] > 0 and allr["days"] >= 40
+
+
+def test_records_week_is_the_calendar_week_from_sunday():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from webapp import queries
+
+    zone = ZoneInfo("America/New_York")
+    days = [{"day": f"2026-12-{n:02d}", "start": 0, "high": n, "high_at": None, "low": n, "low_at": None,
+             "rain": 0.1, "gust": n, "gust_at": None, "baro_hi": 30, "baro_lo": 29, "uv_max": 1} for n in range(1, 14)]
+    # Saturday Dec 12, 11 PM local: the week began Sunday Dec 6.
+    sat = datetime(2026, 12, 12, 23, tzinfo=zone).timestamp()
+    week = queries.records(days[:12], zone, now=sat)["week"]
+    assert week["days"] == 12 - 6 + 1 and week["coldest"]["day"] == "2026-12-06"
+    # Sunday Dec 13, just after midnight local: a new week with one day so far.
+    sun = datetime(2026, 12, 13, 0, 5, tzinfo=zone).timestamp()
+    week = queries.records(days, zone, now=sun)["week"]
+    assert week["days"] == 1 and week["hottest"]["day"] == "2026-12-13"
 
 
 def test_daily_table_by_month(client):
