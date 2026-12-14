@@ -173,6 +173,11 @@ def test_history_series_agree_across_resolutions(client):
     # Rain adds up the same whichever resolution is used, apart from the hours at the ends.
     assert abs(sum(v or 0 for v in minute["series"]["rain"]) - sum(v or 0 for v in hourly["series"]["rain"])) < 1.0
     assert max(hourly["series"]["gust"][1:-1]) <= max(minute["series"]["gust"]) + 0.01
+    # The peak rain rate is the same peak whichever resolution is used.
+    peak = max((v for v in minute["series"]["rain_rate"] if v is not None), default=None)
+    five = client.get("/api/history?range=24h&res=5min").json()
+    assert max((v for v in five["series"]["rain_rate"] if v is not None), default=None) == peak
+    assert max(hourly["series"]["rain_rate"][1:-1] or [0]) <= (peak or 0)
 
 
 def test_custom_range_by_local_dates(client):

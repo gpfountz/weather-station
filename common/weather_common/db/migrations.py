@@ -56,12 +56,23 @@ def _migrate_3_minute_rows(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX readings_open ON readings(station_id, ts) WHERE hourly_done = 0")
 
 
+def _migrate_4_rain_rate(conn: sqlite3.Connection) -> None:
+    """The hourly summaries keep the peak rain rate (in/h), for the History rain chart at hour
+    and day resolution. Filled from the stored readings, which already hold the console's rate."""
+    conn.execute("ALTER TABLE hourly ADD COLUMN rain_rate_max REAL")
+    conn.execute(
+        "UPDATE hourly SET rain_rate_max = (SELECT MAX(rainin) FROM readings r WHERE r.station_id = hourly.station_id "
+        "AND r.ts >= hourly.hour_start AND r.ts < hourly.hour_start + 3600 AND r.hourly_done = 1)"
+    )
+
+
 # (version, description, function). A function runs inside a transaction together with the
 # user_version bump, and may return the stations whose hourly summaries need a rebuild.
 # Never edit or reorder an entry that has shipped; add a new one.
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], set[str] | None]]] = [
     (2, "one reading per station, timestamp and source", _migrate_2_unique_readings),
     (3, "one live row per minute: samples and hourly_done columns", _migrate_3_minute_rows),
+    (4, "peak rain rate in the hourly summaries", _migrate_4_rain_rate),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0] if MIGRATIONS else BASE_SCHEMA_VERSION
 

@@ -39,11 +39,13 @@ HOURLY_COLUMNS: list[str] = ["n"]
 for _m in HOURLY_METRICS:
     HOURLY_COLUMNS += [f"{_m}_min", f"{_m}_max", f"{_m}_sum", f"{_m}_n"]
 HOURLY_COLUMNS += ["wind_sum", "wind_n", "gust_max", "dir_sin", "dir_cos", "dir_n", "rain_in"]
+_BASE_HOURLY_COLUMNS = list(HOURLY_COLUMNS)  # the hourly table in schema version 1
+HOURLY_COLUMNS += ["rain_rate_max"]  # added by migration 4
 
 _HOURLY_DDL = ",\n  ".join(
     f"{c} {'INTEGER' if c == 'n' or c.endswith('_n') else 'REAL'}"
     + (" NOT NULL DEFAULT 0" if c == "n" or c.endswith(("_n", "_sum", "_cos", "_sin", "rain_in")) else "")
-    for c in HOURLY_COLUMNS
+    for c in _BASE_HOURLY_COLUMNS
 )
 
 SCHEMA = f"""
