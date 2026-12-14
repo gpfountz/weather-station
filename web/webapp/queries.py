@@ -121,7 +121,7 @@ def live(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | No
 
 def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float | None = None,
             max_points: int | None = None) -> dict | None:
-    """live() plus the 30-day ranges behind the tile bars and the weekly, monthly and yearly rain."""
+    """live() plus the 30-day ranges behind the tile bars and the 3-day, weekly and monthly rain."""
     now = time.time() if now is None else now
     out = live(conn, station, zone, now)
     if out is None:
@@ -132,7 +132,7 @@ def current(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float |
 
 def current_extras(conn: sqlite3.Connection, station: str, zone: ZoneInfo, ts: int, now: float,
                    max_points: int | None = None) -> dict:
-    """The slow part of current(): the 30-day ranges and the weekly, monthly and yearly rain.
+    """The slow part of current(): the 30-day ranges and the 3-day, weekly and monthly rain.
     They change slowly, so the web page computes them in the background and reuses them."""
     out: dict = {}
     span = conn.execute(
@@ -147,16 +147,16 @@ def current_extras(conn: sqlite3.Connection, station: str, zone: ZoneInfo, ts: i
     return out
 
 
-RAIN_TOTAL_RANGES = {"weekly": "7d", "monthly": "30d", "yearly": "1y"}
+RAIN_TOTAL_RANGES = {"3day": "3d", "weekly": "7d", "monthly": "30d"}
 
 
 def rain_totals(conn: sqlite3.Connection, station: str, zone: ZoneInfo, now: float,
                 max_points: int | None = None) -> dict[str, float | None]:
-    """Rain in the last 7, 30 and 365 days: the same figures as the end of the cumulative
-    line on the History view's 7d, 30d and 1y rain charts, built by the same query.
+    """Rain in the last 3, 7 and 30 days: the same figures as the end of the cumulative
+    line on the History view's 3d, 7d and 30d rain charts, built by the same query.
 
     Summed from the stored history (live and backfilled readings alike) rather than the
-    console's weekly, monthly and yearly counters. None when the range has no rain data.
+    console's weekly and monthly counters. None when the range has no rain data.
     """
     out = {}
     for name, range_name in RAIN_TOTAL_RANGES.items():

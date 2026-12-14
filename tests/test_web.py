@@ -83,7 +83,7 @@ def test_current_reuses_background_figures_and_matches_queries(data_dir):
             direct = queries.current(conn, "TEST", ZoneInfo("America/New_York"))
         finally:
             conn.close()
-        for key in ("range_30d", "rain_weekly", "rain_monthly", "rain_yearly"):
+        for key in ("range_30d", "rain_3day", "rain_weekly", "rain_monthly"):
             assert first[key] == direct[key], key
 
 
@@ -100,7 +100,7 @@ def test_current_has_console_style_figures_and_no_indoor_values(client):
     assert c["station"] == "TEST" and c["stale"] is False
     for key in ("temp", "feels_like", "dew_point", "humidity", "wind", "gust", "gust_today", "wind_compass",
                 "pressure", "pressure_trend", "rain_rate", "rain_daily", "rain_weekly", "rain_monthly",
-                "rain_yearly", "uv", "solar", "wind_max_today", "wind_min_today", "gust_min_today",
+                "rain_3day", "uv", "solar", "wind_max_today", "wind_min_today", "gust_min_today",
                 "humidity_low_today", "humidity_high_today", "dew_point_low_today", "dew_point_high_today"):
         assert key in c
     assert "rain_total" not in c  # console lifetime counter, resets; not shown
@@ -115,7 +115,7 @@ def test_live_is_the_newest_reading_without_the_slow_figures(client):
     full = client.get("/api/current").json()
     live = client.get("/api/live").json()
     assert client.get("/api/live").headers["cache-control"] == "no-store"
-    assert "range_30d" not in live and "rain_weekly" not in live and "rain_yearly" not in live
+    assert "range_30d" not in live and "rain_weekly" not in live and "rain_3day" not in live
     # Everything else matches the full load, so the page can lay one over the other.
     assert {k: v for k, v in full.items() if k in live and k != "age_seconds"} == {
         k: v for k, v in live.items() if k != "age_seconds"
@@ -310,7 +310,7 @@ def test_the_minute_csv_matches_the_readings(client):
 
 def test_now_rain_totals_match_history_rain_charts(client):
     c = client.get("/api/current").json()
-    for key, range_name in (("rain_weekly", "7d"), ("rain_monthly", "30d"), ("rain_yearly", "1y")):
+    for key, range_name in (("rain_3day", "3d"), ("rain_weekly", "7d"), ("rain_monthly", "30d")):
         rain = client.get(f"/api/history?range={range_name}").json()["series"]["rain"]
         assert c[key] == round(sum(v for v in rain if v is not None), 2), key
 

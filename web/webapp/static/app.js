@@ -60,7 +60,7 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
    while the page is pinch-zoomed. A swipe that is mostly vertical scrolls the page.
    Add ?debug=swipe to the address to show what each touch did. */
 const VIEWS = ["now", "history", "records"];
-const SWIPE = { EDGE: 24, MIN: 100, SLOPE: 0.6 };
+const SWIPE = { EDGE: 24, MIN: 80, SLOPE: 0.6 };
 let swipe = null;
 const swipeLog = new URLSearchParams(location.search).get("debug") === "swipe" ? (() => {
   const box = document.createElement("pre");
@@ -325,9 +325,9 @@ function renderCurrent(c) {
   $("t-trendv").textContent = ch === null || ch === undefined ? "--" : `${ch > 0 ? "+" : ""}${ch.toFixed(2)} inHg`;
   $("t-rainday").textContent = num(c.rain_daily, 2);
   $("t-rainrate").textContent = `${num(c.rain_rate, 2)} in/h`;
+  $("t-rain3day").textContent = `${num(c.rain_3day, 2)} in`;
   $("t-rainweek").textContent = `${num(c.rain_weekly, 2)} in`;
   $("t-rainmonth").textContent = `${num(c.rain_monthly, 2)} in`;
-  $("t-rainyear").textContent = `${num(c.rain_yearly, 2)} in`;
   $("t-uv").textContent = num(c.uv, 0);
   $("t-uvlevel").textContent = uvLevel(c.uv);
   $("t-solar").textContent = num(c.solar, 0);
@@ -415,14 +415,16 @@ function cumulative(vals) {
   return vals.map((v) => { if (v !== null) sum += v; return v === null && sum === 0 ? null : +sum.toFixed(4); });
 }
 
-/* Each row: {id, name, unit, digits, series:[{key, label, color, kind:'line'|'dots'|'bars'|'cum', digits}], band, min, max, fixed, zero, fmt} */
+/* Each row: {id, name, unit, digits, series:[{key, label, color, kind:'line'|'dots'|'bars'|'cum', digits, own}], band, min, max, fixed, zero, fmt}.
+   A series with own: {span} gets its own scale from 0, labelled at the right edge in its colour (rain's interval
+   bars, which would be flat beside a running total). */
 const CHARTS = [
   { id: "temp", name: "Temperature", unit: "°", span: 5, series: [{ key: "temp", label: "Temp", color: "--c1" }, { key: "dewpt", label: "Dew", color: "--c2" }], band: ["temp_lo", "temp_hi"] },
   { id: "humidity", name: "Humidity", unit: "%", digits: 0, series: [{ key: "humidity", label: "Humidity", color: "--c3" }], min: 0, max: 100, fixed: true },
   { id: "wind", name: "Wind", unit: " mph", zero: true, span: 5, series: [{ key: "wind", label: "Average", color: "--c2" }, { key: "gust", label: "Gust", color: "--c4" }] },
   { id: "dir", name: "Direction", unit: "°", digits: 0, series: [{ key: "dir", label: "From", color: "--c3", kind: "dots" }], min: 0, max: 360, fixed: true,
     fmt: (v) => `${compassPoint(v)} ${Math.round(v)}°`, yfmt: (v) => ({ 0: "N", 360: "N" })[v] ?? "" },
-  { id: "rain", name: "Rain", unit: " in", digits: 2, zero: true, span: 0.1, series: [{ key: "rain", label: "Running total", color: "--c1", kind: "cum" }, { key: "rain", label: "Interval", color: "--c2", kind: "bars" }] },
+  { id: "rain", name: "Rain", unit: " in", digits: 2, zero: true, span: 0.1, series: [{ key: "rain", label: "Running total", color: "--c1", kind: "cum" }, { key: "rain", label: "Interval", color: "--c2", kind: "bars", own: { span: 0.02 } }] },
   { id: "baro", name: "Pressure", unit: " inHg", digits: 2, span: 0.1, series: [{ key: "baro", label: "Pressure", color: "--c5" }] },
   { id: "solar", name: "Solar", unit: " W/m²", digits: 0, zero: true, span: 100, series: [{ key: "solar", label: "Solar", color: "--c5" }] },
   { id: "uv", name: "UV index", unit: "", digits: 0, zero: true, span: 2, series: [{ key: "uv", label: "UV", color: "--c4" }] },
@@ -494,7 +496,7 @@ function drawRow(host, data, spec, t0, t1) {
   plot.appendChild(svg);
   const t = data.t, s = data.series, series = seriesValues(spec, data);
   const row = { spec, series, cross: null, x: (v) => ((v - t0) / (t1 - t0)) * W };
-  const keys = series.map((d) => d.vals);
+  const keys = series.filter((d) => !d.own).map((d) => d.vals);
   const hasBand = spec.band && s[spec.band[0]]?.some((v) => v !== null);
   if (hasBand) keys.push(s[spec.band[0]], s[spec.band[1]]);
   let lo = Infinity, hi = -Infinity;
@@ -508,10 +510,20 @@ function drawRow(host, data, spec, t0, t1) {
   if (spec.zero) lo = Math.min(0, lo);
   if (spec.span && hi - lo < spec.span) { if (spec.zero && lo === 0) hi = spec.span; else { const mid = (hi + lo) / 2; lo = mid - spec.span / 2; hi = mid + spec.span / 2; } }
   if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
-  const y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b), x = row.x;
+  const yOf = (a, b) => (v) => pad.t + (1 - (v - a) / (b - a)) * (H - pad.t - pad.b);
+  const y = yOf(lo, hi), x = row.x;
+  // Series on their own scale: 0 to their own maximum (at least own.span).
+  const own = new Map();
+  for (const d of series) {
+    if (!d.own) continue;
+    let top = 0;
+    for (const v of d.vals) if (v !== null && v > top) top = v;
+    top = Math.max(top, d.own.span || 1e-9);
+    own.set(d, { hi: top, y: yOf(0, top) });
+  }
   svg.appendChild(el("line", { class: "grid", x1: 0, x2: W, y1: y((lo + hi) / 2), y2: y((lo + hi) / 2) }));
   const gap = data.step * 2.5;
-  const line = (vals) => {
+  const line = (vals, y) => {
     let d = "", run = 0;
     for (let i = 0; i < t.length; i++) {
       if (vals[i] === null || (run && t[i] - t[i - 1] > gap)) run = 0;
@@ -537,6 +549,7 @@ function drawRow(host, data, spec, t0, t1) {
   }
   const barW = Math.max(1, Math.min(8, (data.step / (t1 - t0)) * W * 0.9));
   for (const d of series.slice().reverse()) {
+    const y = own.get(d)?.y ?? yOf(lo, hi);
     if (d.kind === "bars") {
       let path = "";
       for (let i = 0; i < t.length; i++) {
@@ -550,13 +563,18 @@ function drawRow(host, data, spec, t0, t1) {
       for (let i = 0; i < t.length; i += stride) if (d.vals[i] !== null) path += `M${x(t[i]).toFixed(1)} ${y(d.vals[i]).toFixed(1)}h0.01`;
       svg.appendChild(el("path", { d: path, stroke: `var(${d.color})`, "stroke-width": 2.6, "stroke-linecap": "round", fill: "none" }));
     } else {
-      svg.appendChild(el("path", { d: line(d.vals), fill: "none", stroke: `var(${d.color})`, "stroke-width": 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      svg.appendChild(el("path", { d: line(d.vals, y), fill: "none", stroke: `var(${d.color})`, "stroke-width": 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
     }
   }
   // The row's scale, small, at its top and bottom edges.
   const yl = (v) => (spec.yfmt ? spec.yfmt(v) : `${+v.toFixed(spec.digits ?? 1)}`);
   svg.appendChild(el("text", { class: "yl", x: 3, y: 11 }, yl(hi)));
   svg.appendChild(el("text", { class: "yl", x: 3, y: H - 3 }, yl(lo)));
+  for (const [d, o] of own) {
+    const ylo = (v) => `${+v.toFixed(d.digits ?? spec.digits ?? 1)}`;
+    svg.appendChild(el("text", { class: "yl yr", x: W - 3, y: 11, style: `fill:var(${d.color})` }, ylo(o.hi)));
+    svg.appendChild(el("text", { class: "yl yr", x: W - 3, y: H - 3, style: `fill:var(${d.color})` }, ylo(0)));
+  }
   row.cross = el("line", { class: "cross", y1: 0, y2: H, visibility: "hidden" });
   svg.appendChild(row.cross);
   return row;
