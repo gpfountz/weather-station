@@ -235,6 +235,7 @@ def delete_station_data(conn: sqlite3.Connection, station_id: str) -> dict[str, 
             ("readings", "station_id"),
             ("hourly", "station_id"),
             ("wu_queue", "station_id"),
+            ("backfill_days", "station_id"),  # so a later backfill for the same ID loads every day again
             ("stations", "id"),
         ):
             removed[table] = conn.execute(f"DELETE FROM {table} WHERE {column} = ?", (station_id,)).rowcount

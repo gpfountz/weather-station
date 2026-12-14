@@ -141,7 +141,7 @@ Do not run the receiver as root as a workaround: with all capabilities dropped, 
 
 ## Settings you can change
 
-Edit `config/config.toml` (all optional, the defaults are shown in `config.example/config.toml`), then `sudo docker restart weather-station-proxy weather-station-web`.
+Edit `config/config.toml` (all optional, the defaults are shown in `config.example/config.toml`), then `sudo docker restart weather-station-proxy weather-station-web`. A setting that cannot work (a zero retry interval, `snapshots_to_keep = 0`, an unknown time zone, a station list written as a single string) stops the container at start with a message naming it, so check `docker logs` if a container will not come up after an edit.
 
 | Setting | Meaning |
 | --- | --- |

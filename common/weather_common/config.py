@@ -27,6 +27,7 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 log = logging.getLogger(__name__)
 
@@ -99,8 +100,6 @@ class Config:
     max_history_points: int = 20000
     # The same limit for a CSV export, which is streamed, so it can be larger.
     max_export_points: int = 250000
-
-    extra: dict[str, Any] = field(default_factory=dict, compare=False)
 
     # Station keys from WS_STATION_KEYS in config/.env, as (station ID, key) pairs. A station
     # listed here must send that key as PASSWORD, or its uploads are refused. Never in repr.
@@ -176,7 +175,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             raw = tomllib.load(handle)
 
     flat = _flatten(raw)
-    known = {f.name for f in fields(Config)} - {"extra", "station_keys"}
+    known = {f.name for f in fields(Config)} - {"station_keys"}
     unknown = sorted(set(flat) - known)
     if unknown:
         raise ValueError(f"unknown setting(s) in {p}: {', '.join(unknown)}")
@@ -185,6 +184,8 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     if "data_dir" in values:
         values["data_dir"] = Path(values["data_dir"])
     for name in ("local_only_stations", "allowed_stations"):
+        if isinstance(values.get(name), str):  # "TEST" would otherwise become ("T", "E", "S", "T")
+            raise ValueError(f'{name} must be a list, e.g. {name} = ["{values[name]}"]')
         if name in values:  # upper case, as uploads' station IDs are
             values[name] = tuple(str(station).upper() for station in values[name])
 
@@ -194,10 +195,35 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     values["station_keys"] = parse_station_keys(os.environ.get("WS_STATION_KEYS", ""))
 
     cfg = Config(**values)
+    check(cfg)
+    return cfg
+
+
+# Settings that must be above zero (a zero or negative one would retry in a tight loop, alert at
+# once, or never keep anything).
+_POSITIVE = ("attempt_timeout_s", "retry_interval_s", "retry_window_s", "proxy_fail_after_s", "console_silence_s",
+             "drain_timeout_s", "max_clock_skew_s", "wu_idle_timeout_s", "raw_retention_years", "snapshot_max_age_h")
+
+
+def check(cfg: Config) -> None:
+    """Refuse settings that cannot work, with a message naming the setting."""
     if cfg.wu_scheme not in ("http", "https"):
         raise ValueError("wu_scheme must be 'http' or 'https'")
+    for name in _POSITIVE:
+        if not getattr(cfg, name) > 0:
+            raise ValueError(f"{name} must be more than 0")
     if cfg.wu_min_interval_s < 0:
         raise ValueError("wu_min_interval_s must not be negative")
     if cfg.max_stations < 1 or cfg.max_history_points < 100 or cfg.max_export_points < 100:
         raise ValueError("max_stations must be at least 1 and the point limits at least 100")
-    return cfg
+    if cfg.snapshots_to_keep < 1:
+        raise ValueError("snapshots_to_keep must be at least 1")
+    if not 0 <= cfg.snapshot_after_hour <= 23:
+        raise ValueError("snapshot_after_hour must be 0 to 23")
+    for name in ("port", "web_port", "wu_port"):
+        if not 1 <= getattr(cfg, name) <= 65535:
+            raise ValueError(f"{name} must be 1 to 65535")
+    try:
+        ZoneInfo(cfg.timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"timezone {cfg.timezone!r} is not a known time zone") from exc
