@@ -146,11 +146,12 @@ Edit `config/config.toml` (all optional, the defaults are shown in `config.examp
 | Setting | Meaning |
 | --- | --- |
 | `allowed_stations` | empty accepts any station ID; list IDs to refuse all others (HTTP 403) |
-| `wu_scheme`, `wu_port` | how uploads are forwarded to Weather Underground (`http`; port 0 means 80 for http, 443 for https) |
+| `wu_scheme`, `wu_port` | how uploads are forwarded to Weather Underground (`http`; port 0 means 80 for http, 443 for https, and the other scheme's port is corrected) |
 | `max_stations` | most stations that will auto-register (10) |
 | `max_clock_skew_s` | a `dateutc` further than this from arrival is replaced by the arrival time (600 s) |
 | `retry_window_s`, `retry_interval_s`, `attempt_timeout_s` | retry window for database writes and forwards (300 s, 5 s, 10 s) |
 | `console_silence_s` | how long before `/health/console` fails (300 s) |
+| `proxy_fail_after_s` | how long a forward may keep failing before `/health/proxy` fails (60 s); it is still retried for the whole retry window |
 | `snapshot_after_hour`, `snapshots_to_keep`, `snapshot_max_age_h` | nightly snapshot timing, retention and alert age |
 | `wu_min_interval_s` | at most one upload per station is forwarded to Weather Underground in this many seconds (60); 0 forwards every upload |
 | `wu_idle_timeout_s` | an idle forwarding worker stops after this long (600 s) |

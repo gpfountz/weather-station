@@ -344,7 +344,7 @@ class Receiver:
                     conn = self._process_wu(item, conn)
                 except Exception as exc:
                     log.exception("forwarding worker for %s hit an unexpected error; dropping this forward", station_id)
-                    self.state.proxy_result(station_id, False, f"internal error: {type(exc).__name__}", exhausted=True)
+                    self.state.proxy_result(station_id, False, f"internal error: {type(exc).__name__}", failing=True)
                     conn = self._finish_wu(item, conn)
                 idle_since = time.monotonic()
         finally:
@@ -379,9 +379,11 @@ class Receiver:
                     "forward for %s failed for %.0f s, dropping it: %s", item.station_id, elapsed, detail
                 )
                 conn = self._finish_wu(item, conn)
-                self.state.proxy_result(item.station_id, False, detail, exhausted=True)
+                self.state.proxy_result(item.station_id, False, detail, failing=True, since=item.received_at or None)
                 return conn
-            self.state.proxy_result(item.station_id, False, detail)
+            # Still retried, but the health check fails once it has been failing a while,
+            # so Monit alerts well before the forward is dropped.
+            self.state.proxy_result(item.station_id, False, detail, failing=elapsed >= self.cfg.proxy_fail_after_s, since=item.received_at or None)
             log.warning("forward for %s failed, retrying: %s", item.station_id, detail)
             self.stop.wait(self.cfg.retry_interval_s)
 

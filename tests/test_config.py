@@ -77,3 +77,11 @@ def test_station_lists_are_upper_cased(tmp_path):
     f = tmp_path / "c.toml"
     f.write_text('allowed_stations = ["kvabentm9"]\n')
     assert load_config(f).allowed_stations == ("KVABENTM9",)
+
+
+@pytest.mark.parametrize(("scheme", "port", "used"), [("https", 80, 443), ("http", 443, 80), ("https", 8443, 8443)])
+def test_the_other_schemes_port_is_corrected(tmp_path, caplog, scheme, port, used):
+    f = tmp_path / "c.toml"
+    f.write_text(f'wu_scheme = "{scheme}"\nwu_port = {port}\n')
+    assert load_config(f).wu_port == used
+    assert ("does not work" in caplog.text) == (port != used)

@@ -597,3 +597,16 @@ def test_forward_errors_never_raise_or_quote_the_request(cfg, query):
 
     ok, detail = send_to_wu(cfg, UPLOAD_PATH, query.encode().decode("unicode_escape"))
     assert not ok and "secretpw" not in detail and "PASSWORD" not in detail
+
+
+def test_the_proxy_check_fails_after_a_minute_of_failures_not_at_the_drop(cfg, wu):
+    # The retry window is long; the alert comes after proxy_fail_after_s while it is still retried.
+    slow = type(cfg)(**{**cfg.__dict__, "retry_window_s": 30.0, "proxy_fail_after_s": 0.3})
+    wu.mode = "fail"
+    with TestClient(create_app(slow)) as client:
+        upload(client, f"ID=KTEST1&tempf=1&dateutc={minutes_ago(1)}")
+        assert client.get("/health/proxy/KTEST1").status_code == 200
+        assert wait_for(lambda: client.get("/health/proxy/KTEST1").status_code == 503, timeout=3)
+        assert db.pending_wu(db.connect(cfg.db_path)) != []  # not dropped: still being retried
+        wu.mode = "ok"
+        assert wait_for(lambda: client.get("/health/proxy/KTEST1").status_code == 200)  # recovers on success

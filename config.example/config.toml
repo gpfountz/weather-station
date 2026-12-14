@@ -21,7 +21,8 @@ host = "0.0.0.0"
 port = 8090
 wu_host = "weatherstation.wunderground.com"
 # The console can only send plain HTTP, but the receiver can forward over HTTPS, which keeps the
-# station key off the internet in clear text. wu_port 0 means 80 for http, 443 for https.
+# station key off the internet in clear text. wu_port 0 means 80 for http, 443 for https
+# (https on port 80 or http on 443 is corrected, with a warning in the log).
 wu_scheme = "http"
 wu_port = 0
 # Stations that are stored but never forwarded to Weather Underground, and that are
@@ -51,6 +52,9 @@ retry_window_s = 300
 drain_timeout_s = 25
 
 [health]
+# /health/proxy/<station> fails once a forward has been failing this many seconds. It is still
+# retried until retry_window_s and only then dropped.
+proxy_fail_after_s = 60
 # /health/console/<station> fails after this many seconds without an upload.
 console_silence_s = 300
 
