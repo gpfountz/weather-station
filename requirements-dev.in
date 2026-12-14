@@ -1,0 +1,8 @@
+# Test and lint tools on top of the images' packages (pinned to the same versions by
+# -c requirements.txt). requirements-dev.txt is its lock; see requirements.in for the command.
+-c requirements.txt
+-r requirements.in
+pytest==9.2.0
+httpx2==2.18.1
+ruff==0.17.7
+mypy==2.4.1

@@ -91,7 +91,7 @@ Every source file carries the GPLv3 header (`scripts/check_headers.py`, enforced
 
 ## Deployment model
 
-One clone on the DiskStation, deployed by scripts rather than a registry: pull `main`, build commit-tagged images while the old containers run, swap, wait for healthy, roll back on failure (`scripts/lib.sh`, `rollback.sh`). The containers run unprivileged as `WS_UID:WS_GID` with a read-only root filesystem and no capabilities. Config and secrets live outside the container (`config/`, mounted read-only); data lives in `data/`. Backups are the nightly snapshots plus Hyper Backup of `/docker` to a second DiskStation.
+One clone on the DiskStation, deployed by scripts rather than a registry: pull `main`, build commit-tagged images while the old containers run, swap, wait for healthy, roll back on failure (`scripts/lib.sh`, `rollback.sh`). The containers run unprivileged as `WS_UID:WS_GID` with a read-only root filesystem and no capabilities. Config and secrets live outside the container (`config/`, mounted read-only into the receiver; the web container gets only `config.toml` and none of `.env`); data lives in `data/`. Every Python package is pinned with hashes in `requirements.txt`, a lock built from `requirements.in` (see its header), so a build installs exactly what CI tested. GitHub Actions are pinned by commit. Backups are the nightly snapshots plus Hyper Backup of `/docker` to a second DiskStation.
 
 ## Decisions and why
 

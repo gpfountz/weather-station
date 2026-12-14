@@ -74,7 +74,7 @@ Each answers `200 ok`, or `503` with a one-line reason. Monit on OPNsense alerts
 ## Development
 
 ```
-python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.txt
 .venv/bin/python -m pytest
 ```
 

@@ -393,3 +393,27 @@ def test_on_dsm_rollback_also_stops_through_dsm(env):
     result = run(root, dsm(environment), "rollback.sh", "--only", "proxy")
     assert result.returncode == 0, result.stderr + result.stdout
     assert 'synowebapi --exec api=SYNO.Docker.Container version=1 method=stop name="weather-station-proxy"' in calls(log)
+
+
+@pytest.mark.parametrize("line", ['WS_UID="4242"\r\nWS_GID="4243"\r\n', "WS_UID = '4242'\nWS_GID=4243  \n"])
+def test_quoted_or_windows_style_ids_in_env_still_work(env, line):
+    root, environment, log = env
+    (root / "config" / ".env").write_text("BIND_ADDR=127.0.0.1\n" + line)
+    result = run(root, environment, "deploy_proxy.sh")
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert f"chown -R 4242:4243 {root}/data" in calls(log)
+
+
+def test_a_non_numeric_id_stops_the_deploy_before_anything_changes(env):
+    root, environment, log = env
+    (root / "config" / ".env").write_text("BIND_ADDR=127.0.0.1\nWS_UID=greg\nWS_GID=100\n")
+    result = run(root, environment, "deploy_proxy.sh")
+    assert result.returncode != 0 and "must be numbers" in result.stderr
+    assert not any(" up " in line or line.startswith("chown") for line in calls(log))
+
+
+def test_a_missing_config_toml_is_created_empty(env):
+    root, environment, log = env
+    assert not (root / "config" / "config.toml").exists()
+    assert run(root, environment, "deploy_web.sh").returncode == 0
+    assert (root / "config" / "config.toml").read_text() == ""

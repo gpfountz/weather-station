@@ -81,13 +81,12 @@ services:
       - no-new-privileges:true
     ports:
       - "${BIND_ADDR:?set BIND_ADDR in config/.env}:8091:8091"
-    env_file:
-      - ./config/.env
+    # No env_file and only config.toml: the web page needs none of the secrets in config/.env.
     environment:
       WS_CONFIG: /config/config.toml
       WS_DATA_DIR: /data
     volumes:
-      - ./config:/config:ro
+      - ./config/config.toml:/config/config.toml:ro
       # Mounted read-write because SQLite needs its -shm file; the web page opens
       # the database with mode=ro, so it still cannot change any data.
       - ./data:/data
