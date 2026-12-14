@@ -89,7 +89,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
 .pair > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .wind-top { display: flex; align-items: center; gap: 12px; }
 .wind-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-/* The three speeds sit close together; spare width goes to the right of Top gust. */
+/* Gust, Top wind and Top gust sit close together; spare width goes to the right of Top gust. */
 .wind-info .kv3 { grid-template-columns: repeat(3, max-content); gap: 4px 16px; }
 .wind-info .kv3 > div:last-child { text-align: left; }
 /* When Top wind and Top gust happened, in small muted text under each; Gust keeps a blank line so the speeds line up.
