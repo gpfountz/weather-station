@@ -1,0 +1,7 @@
+# What the images need, by hand. requirements.txt is the lock built from it, with every
+# dependency pinned and hashed; after changing this file, rebuild both locks with Python 3.15:
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements.txt requirements.in
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements-dev.txt requirements-dev.in
+fastapi==0.167.0
+uvicorn==0.56.0
+tzdata==2026.6

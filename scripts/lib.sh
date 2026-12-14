@@ -49,7 +49,12 @@ require_diskstation() {
 
 require_config() {
   [ -f "$ROOT/config/.env" ] || die "$ROOT/config/.env is missing (see config.example/.env.example)"
-  [ -f "$ROOT/config/config.toml" ] || log "note: config/config.toml not found, the defaults will be used"
+  if [ ! -f "$ROOT/config/config.toml" ]; then
+    # The containers mount this one file (not the whole folder, which holds .env), and Docker
+    # would make a directory in its place if it were missing. Empty means every default.
+    log "note: config/config.toml not found; creating an empty one, so the defaults are used"
+    : > "$ROOT/config/config.toml" || die "could not create $ROOT/config/config.toml"
+  fi
   mkdir -p "$ROOT/data"
 }
 
@@ -82,18 +87,28 @@ compose() {
   fi
 }
 
+# env_value NAME FILE: the last NAME=value in FILE, the way Docker reads it, without surrounding
+# quotes, spaces or a Windows line ending. Empty when it is not set.
+env_value() {
+  grep -E "^[[:space:]]*$1[[:space:]]*=" "$2" 2>/dev/null | tail -1 | cut -d= -f2- \
+    | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/" || true
+}
+
 # The user the containers run as. config/.env may set WS_UID / WS_GID; otherwise it is the
 # user who ran sudo (who owns the clone), otherwise the owner of data/.
 resolve_container_user() {
   local env_file="$ROOT/config/.env" uid gid
-  uid="$(grep -E '^WS_UID=' "$env_file" 2>/dev/null | tail -1 | cut -d= -f2 || true)"
-  gid="$(grep -E '^WS_GID=' "$env_file" 2>/dev/null | tail -1 | cut -d= -f2 || true)"
+  uid="$(env_value WS_UID "$env_file")"
+  gid="$(env_value WS_GID "$env_file")"
   if [ -z "$uid" ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
     uid="$(id -u "$SUDO_USER")"
     gid="$(id -g "$SUDO_USER")"
   fi
   [ -n "$uid" ] || uid="$(stat -c %u "$ROOT/data")"
   [ -n "$gid" ] || gid="$(stat -c %g "$ROOT/data")"
+  case "$uid:$gid" in
+    *[!0-9:]*|:*|*:) die "WS_UID and WS_GID must be numbers (got '$uid' and '$gid'); check config/.env" ;;
+  esac
   [ "$uid" != "0" ] || log "warning: the containers would run as root; set WS_UID and WS_GID in config/.env"
   export WS_UID="$uid" WS_GID="$gid"
 }

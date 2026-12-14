@@ -23,8 +23,9 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/common:/app/proxy
 
 WORKDIR /app
+# requirements.txt is the full lock (every package, with hashes), built from requirements.in.
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.txt
 
 COPY common/ common/
 COPY proxy/ proxy/
