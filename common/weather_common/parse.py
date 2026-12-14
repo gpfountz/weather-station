@@ -108,7 +108,7 @@ def parse_upload(raw_query: str, received_at: float, max_skew_s: float | None = 
     pairs = parse_qsl(raw_query, keep_blank_values=True)
     params = {key.lower(): value for key, value in pairs}
 
-    # Station IDs are upper case, as Weather Underground shows them, so "kvabentm9" is not a second station.
+    # Station IDs are upper case, as Weather Underground shows them, so "kexample1" is not a second station.
     station_id = params.get("id", "").upper()
     if not STATION_ID_RE.match(station_id):
         raise BadUpload("missing or invalid station ID")

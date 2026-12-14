@@ -22,7 +22,7 @@
 # KEEP_IMAGES deploys, and .deployed/<service>.history lists the good ones, newest last.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EXPECTED_HOSTNAME="diskstation"
+EXPECTED_HOSTNAME="${WS_EXPECTED_HOSTNAME:-diskstation}"  # DSM's default host name
 SYNOINFO="${WS_SYNOINFO:-/etc/synoinfo.conf}"
 HEALTH_TIMEOUT="${WS_HEALTH_TIMEOUT:-90}"
 POLL_SECONDS="${WS_POLL_SECONDS:-3}"
