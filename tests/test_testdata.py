@@ -80,8 +80,12 @@ def test_delete_removes_everything_for_the_station(tmp_path):
     db.init_db(c)
     testdata.generate(c, days=2, now=NOW)
     c.execute("INSERT INTO stations VALUES ('REAL1', 'Real', 1, 1)")
+    c.execute("INSERT INTO backfill_days VALUES ('TEST', '2026-01-01', 'wu-history', 'done', 5, 1)")
+    c.execute("INSERT INTO backfill_days VALUES ('REAL1', '2026-01-01', 'wu-history', 'done', 5, 1)")
     c.commit()
     removed = db.delete_station_data(c, "TEST")
+    assert removed["backfill_days"] == 1  # a later backfill of the same ID loads every day again
+    assert [r[0] for r in c.execute("SELECT station_id FROM backfill_days")] == ["REAL1"]
     assert removed["readings"] > 0 and removed["stations"] == 1
     assert c.execute("SELECT COUNT(*) FROM readings").fetchone()[0] == 0
     assert c.execute("SELECT COUNT(*) FROM hourly").fetchone()[0] == 0

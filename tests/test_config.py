@@ -85,3 +85,31 @@ def test_the_other_schemes_port_is_corrected(tmp_path, caplog, scheme, port, use
     f.write_text(f'wu_scheme = "{scheme}"\nwu_port = {port}\n')
     assert load_config(f).wu_port == used
     assert ("does not work" in caplog.text) == (port != used)
+
+
+def test_a_station_list_given_as_one_string_is_an_error(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text('local_only_stations = "TEST"\n')
+    with pytest.raises(ValueError, match=r'local_only_stations = \["TEST"\]'):
+        load_config(f)
+
+
+@pytest.mark.parametrize("setting, message", [
+    ("retry_interval_s = 0", "retry_interval_s must be more than 0"),
+    ("retry_window_s = -5", "retry_window_s must be more than 0"),
+    ("snapshots_to_keep = 0", "snapshots_to_keep must be at least 1"),
+    ("snapshot_after_hour = 24", "snapshot_after_hour must be 0 to 23"),
+    ("port = 70000", "port must be 1 to 65535"),
+    ('timezone = "America/Nowhere"', "not a known time zone"),
+])
+def test_settings_that_cannot_work_are_refused(tmp_path, setting, message):
+    f = tmp_path / "c.toml"
+    f.write_text(setting + "\n")
+    with pytest.raises(ValueError, match=message):
+        load_config(f)
+
+
+def test_the_example_config_is_valid():
+    from pathlib import Path
+
+    load_config(Path(__file__).resolve().parent.parent / "config.example" / "config.toml")

@@ -49,7 +49,7 @@ def snapshot(conn: sqlite3.Connection, backup_dir: Path, stamp: str, keep: int, 
         raise
     target.close()
     partial.replace(final)
-    for old in sorted(backup_dir.glob(f"{prefix}-*.sqlite3"))[:-keep]:
+    for old in sorted(backup_dir.glob(f"{prefix}-*.sqlite3"))[:-max(keep, 1)]:  # [:-0] would keep them all
         old.unlink()
     return final
 

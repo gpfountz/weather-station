@@ -7,7 +7,7 @@ const store = {
   get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
-const state = { zone: "America/New_York", station: null, view: "now", range: "24h", from: "", to: "", history: null, stale: 300 };
+const state = { zone: "America/New_York", station: null, view: "now", range: "24h", from: "", to: "", history: null };
 const RANGES = ["24h", "3d", "5d", "7d", "14d", "30d", "3m", "6m", "1y", "2y", "all", "custom"];
 const RANGE_LABEL = { "24h": "24 h", "3d": "3 d", "5d": "5 d", "7d": "7 d", "14d": "14 d", "30d": "1 month", "3m": "3 months", "6m": "6 months", "1y": "1 year", "2y": "2 years", all: "All", custom: "Custom" };
 const RANGE_TITLE = { "24h": "Last 24 hours", "3d": "Last 3 days", "5d": "Last 5 days", "7d": "Last 7 days", "14d": "Last 14 days", "30d": "Last month", "3m": "Last 3 months", "6m": "Last 6 months", "1y": "Last year", "2y": "Last 2 years", all: "All history", custom: "Custom range" };
@@ -696,7 +696,6 @@ const RECORD_ROWS = [
 ];
 // [scope, heading, short heading for phones]
 const SCOPES = [["week", "This week", "Week"], ["month", "This month", "Month"], ["year", "This year", "Year"], ["all", "All time", "All time"]];
-const dayLabel = (iso) => fmtDate(Date.parse(`${iso}T12:00:00Z`) / 1000, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const monthLabel = (ym) => fmtDate(Date.parse(`${ym}-15T12:00:00Z`) / 1000, { month: "long", year: "numeric", timeZone: "UTC" });
 // When a record was set, short: "Dec 10, 3 PM" this year, "Jan 16, 2025, 3 AM" before it.
 function whenLabel(e, withTime) {
@@ -809,7 +808,6 @@ async function start() {
   try {
     const cfg = await api("/api/config");
     state.zone = cfg.timezone;
-    state.stale = cfg.stale_after_seconds;
   } catch { /* defaults */ }
   buildRanges();
   buildCharts();

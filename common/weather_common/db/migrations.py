@@ -29,6 +29,7 @@ from .maintenance import snapshot
 
 log = logging.getLogger(__name__)
 
+
 def _migrate_2_unique_readings(conn: sqlite3.Connection) -> set[str]:
     """One reading per station, timestamp and source. Existing duplicates are removed, keeping
     the first copy, so a replayed or re-sent reading can no longer be stored twice."""

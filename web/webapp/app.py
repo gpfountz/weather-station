@@ -175,7 +175,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/api/config")
     def api_config():
-        return reply({"timezone": cfg.timezone, "refresh_seconds": 10, "stale_after_seconds": queries.STALE_AFTER_SECONDS})
+        return reply({"timezone": cfg.timezone})
 
     @app.get("/api/stations")
     def api_stations():
@@ -291,7 +291,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return reply({"months": months, "month": month, "days": [d for d in days if d["day"][:7] == month]})
 
     @app.get("/", include_in_schema=False)
-    def index(request: Request):
+    def index():
         return HTMLResponse(index_page, headers=NO_CACHE)
 
     @app.get("/favicon.ico", include_in_schema=False)

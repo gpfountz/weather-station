@@ -119,6 +119,13 @@ def test_snapshot_is_consistent_and_keeps_only_the_newest(conn, tmp_path):
     assert copy.execute("SELECT tempf FROM readings").fetchone()[0] == 50
 
 
+def test_a_snapshot_keep_of_zero_still_prunes_to_one(conn, tmp_path):
+    put(conn, "ID=K1&tempf=50", 1_800_000_000)
+    for day in range(1, 4):
+        db.snapshot(conn, tmp_path / "backups", f"202612{day:02d}", keep=0)
+    assert [p.name for p in (tmp_path / "backups").iterdir()] == ["weather-20261203.sqlite3"]
+
+
 def test_fallback_file_round_trips_through_replay(conn, tmp_path):
     fallback = tmp_path / "fallback" / "db_failed.jsonl"
     up = parse_upload("ID=K1&PASSWORD=pw&tempf=52&dateutc=now", 1_800_000_000)
