@@ -303,6 +303,13 @@ function updatedText(ts) {
   const day = (t) => fmtDate(t, { year: "numeric", month: "numeric", day: "numeric" });
   return `Updated ${day(ts) === day(Date.now() / 1000) ? fmtDate(ts, { hour: "numeric", minute: "2-digit" }) : fmtFull(ts)}`;
 }
+// When a top value happened: "2:14 PM" for today, "Dec 13 2:14 PM" for an older reading.
+function topAt(ts) {
+  if (ts === null || ts === undefined) return "\u00a0";
+  const day = (t) => fmtDate(t, { year: "numeric", month: "numeric", day: "numeric" });
+  const time = fmtDate(ts, { hour: "numeric", minute: "2-digit" });
+  return day(ts) === day(Date.now() / 1000) ? time : `${fmtDate(ts, { month: "short", day: "numeric" })} ${time}`;
+}
 function renderCurrent(c) {
   $("t-temp").textContent = num(c.temp);
   $("t-feels").textContent = `${num(c.feels_like)}°`;
@@ -317,6 +324,8 @@ function renderCurrent(c) {
   $("t-gust").textContent = `${num(c.gust)} mph`;
   $("t-windmax").textContent = `${num(c.wind_max_today)} mph`;
   $("t-gustmax").textContent = `${num(c.gust_today)} mph`;
+  $("t-windmax-at").textContent = topAt(c.wind_max_today_ts);
+  $("t-gustmax-at").textContent = topAt(c.gust_today_ts);
   drawCompass(c.wind_dir);
   $("t-baro").textContent = num(c.pressure, 2);
   $("t-arrow").textContent = TREND_ARROW[c.pressure_trend] || "";

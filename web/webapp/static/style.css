@@ -92,6 +92,9 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
 /* The three speeds sit close together; spare width goes to the right of Top gust. */
 .wind-info .kv3 { grid-template-columns: repeat(3, max-content); gap: 4px 16px; }
 .wind-info .kv3 > div:last-child { text-align: left; }
+/* When Top wind and Top gust happened, in small muted text under each; Gust keeps a blank line so the speeds line up.
+   The time may wrap only when the newest reading is from an earlier day and the date is added. */
+.wind-info .kv3 dd.when { white-space: normal; font-size: .72rem; font-weight: 400; color: var(--muted); }
 .wind-dir { margin: 0; font-size: .86rem; font-weight: 600; }
 .dial { position: relative; width: 112px; height: 112px; flex: none; }
 #compass { width: 100%; height: 100%; display: block; }
