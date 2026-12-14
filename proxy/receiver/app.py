@@ -62,7 +62,7 @@ def create_app(cfg: Config) -> FastAPI:
             parsed = parse_upload(raw_query, received_at, cfg.max_clock_skew_s)
         except BadUpload as exc:
             return PlainTextResponse(f"bad request: {exc}\n", status_code=400)
-        refusal = request.app.state.receiver.refusal(parsed.station_id)
+        refusal = request.app.state.receiver.refusal(parsed.station_id, parsed.password)
         if refusal:
             return PlainTextResponse(f"refused: {refusal}\n", status_code=403)
         if parsed.ts_adjusted:

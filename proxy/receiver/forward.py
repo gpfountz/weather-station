@@ -19,13 +19,16 @@ from __future__ import annotations
 import http.client
 
 from weather_common.config import Config
+from weather_common.parse import mask_password
 
 
 def send_to_wu(cfg: Config, path: str, raw_query: str) -> tuple[bool, str]:
     """Send the query string to Weather Underground exactly as the console sent it.
 
-    Returns (ok, detail). Success means HTTP 200 with a body starting "success".
-    The detail never contains the query string, which holds the station password.
+    Returns (ok, detail); never raises. Success means HTTP 200 with a body starting "success".
+    The detail never contains the query string, which holds the station password: it is built
+    from the status and reply only, and an exception gives just its type (some, such as
+    http.client.InvalidURL, quote the whole request line in their message).
     """
     factory = http.client.HTTPSConnection if cfg.wu_scheme == "https" else http.client.HTTPConnection
     conn = factory(cfg.wu_host, cfg.wu_port, timeout=cfg.attempt_timeout_s)
@@ -39,8 +42,12 @@ def send_to_wu(cfg: Config, path: str, raw_query: str) -> tuple[bool, str]:
         body = response.read(1024).decode("latin-1", "replace").strip()
         if response.status == 200 and body.lower().startswith("success"):
             return True, "ok"
-        return False, f"HTTP {response.status}: {body[:80]}"
-    except (OSError, http.client.HTTPException) as exc:
+        return False, f"HTTP {response.status}: {mask_password(body[:80])}"
+    except OSError as exc:
+        # Network errors (refused, timed out, DNS, TLS): their text names the host, never the URL.
         return False, f"{type(exc).__name__}: {exc}"
+    except Exception as exc:
+        # Anything else (InvalidURL, UnicodeEncodeError, a bad reply): the type alone.
+        return False, type(exc).__name__
     finally:
         conn.close()

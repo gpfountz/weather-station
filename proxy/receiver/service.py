@@ -28,6 +28,7 @@ write that can never succeed goes to a fallback file at once, for later replay.
 
 from __future__ import annotations
 
+import hmac
 import logging
 import queue
 import sqlite3
@@ -52,6 +53,8 @@ _PERMANENT_SQLITE = (sqlite3.IntegrityError, sqlite3.DataError, sqlite3.Programm
 # After the drain deadline, how long shutdown waits for the database worker to finish the
 # reading it is writing before it gives up and saves the rest to the fallback file.
 FINISH_GRACE_S = 8.0
+# Refused uploads from one station are logged at most this often.
+REFUSAL_LOG_EVERY_S = 3600.0
 # How long after a failed maintenance run the next attempt is made.
 MAINTENANCE_RETRY_S = 3600.0
 # While the database queue is idle, minute rows whose minute ended this long ago are closed
@@ -98,7 +101,7 @@ class Receiver:
         self._wu_queues: dict[str, queue.Queue[WuItem]] = {}
         self._wu_threads: dict[str, threading.Thread] = {}
         self._lock = threading.Lock()  # guards _wu_queues and _wu_threads
-        self._refused: set[str] = set()  # station IDs already logged as refused
+        self._refused: dict[str, float] = {}  # station ID -> monotonic time its refusal was last logged
         # Monotonic arrival time of the last upload queued for Weather Underground, per station.
         self._last_forward: dict[str, float] = {}
 
@@ -121,16 +124,27 @@ class Receiver:
 
     # ---- intake -----------------------------------------------------------------
 
-    def refusal(self, station_id: str) -> str | None:
-        """Why uploads from this station are refused, or None when they are accepted."""
+    def refusal(self, station_id: str, password: str | None = None) -> str | None:
+        """Why an upload is refused, or None when it is accepted. A station with a key in
+        WS_STATION_KEYS must send it as PASSWORD; the comparison takes the same time either way."""
+        expected = self.cfg.station_key(station_id)
         if self.cfg.allowed_stations and station_id not in self.cfg.allowed_stations:
             reason = "station is not in allowed_stations"
+        elif expected is not None and not hmac.compare_digest(
+            (password or "").encode("utf-8", "surrogateescape"), expected.encode("utf-8", "surrogateescape")
+        ):
+            reason = "wrong or missing station key (PASSWORD)"
         elif not self.state.has_room_for(station_id, self.cfg.max_stations):
             reason = f"already {self.cfg.max_stations} stations registered (max_stations)"
         else:
             return None
-        if station_id not in self._refused and len(self._refused) < 1000:
-            self._refused.add(station_id)
+        now = time.monotonic()
+        with self._lock:
+            last = self._refused.get(station_id)
+            due = (last is None and len(self._refused) < 1000) or (last is not None and now - last >= REFUSAL_LOG_EVERY_S)
+            if due:
+                self._refused[station_id] = now
+        if due:
             log.warning("refusing uploads from %s: %s", station_id, reason)
         return reason
 
@@ -310,7 +324,9 @@ class Receiver:
     # ---- Weather Underground workers ------------------------------------------------
 
     def _wu_loop(self, station_id: str, q: queue.Queue[WuItem]) -> None:
-        conn = db.connect(self.cfg.db_path)
+        """Forward a station's uploads in order. Nothing that goes wrong with one item may end
+        this thread: its queue would then fill with forwards nobody sends while health said ok."""
+        conn = None  # opened when a saved row first needs removing, as the database worker does
         idle_since = time.monotonic()
         try:
             while True:
@@ -324,10 +340,16 @@ class Receiver:
                     continue
                 if self.stop.is_set():
                     break  # the row stays in wu_queue and is sent after the restart
-                self._process_wu(item, conn)
+                try:
+                    conn = self._process_wu(item, conn)
+                except Exception as exc:
+                    log.exception("forwarding worker for %s hit an unexpected error; dropping this forward", station_id)
+                    self.state.proxy_result(station_id, False, f"internal error: {type(exc).__name__}", exhausted=True)
+                    conn = self._finish_wu(item, conn)
                 idle_since = time.monotonic()
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     def _retire_wu_worker(self, station_id: str, q: queue.Queue[WuItem]) -> bool:
         """Remove an idle worker's queue. submit() puts items under the same lock, so an item
@@ -341,39 +363,49 @@ class Receiver:
         log.info("stopped the idle forwarding worker for %s", station_id)
         return True
 
-    def _process_wu(self, item: WuItem, conn) -> None:
+    def _process_wu(self, item: WuItem, conn):
+        """Send one forward until it succeeds or its window ends. Returns the worker's connection."""
         while True:
             ok, detail = send_to_wu(self.cfg, item.path, item.raw_query)
             if ok:
-                self._finish_wu(item, conn)
+                conn = self._finish_wu(item, conn)
                 self.state.proxy_result(item.station_id, True, detail)
-                return
+                return conn
             if self.stop.is_set():
-                return  # leave the row for the next start
+                return conn  # leave the row for the next start
             elapsed = time.monotonic() - item.t0
             if elapsed + self.cfg.retry_interval_s > self.cfg.retry_window_s:
                 log.error(
                     "forward for %s failed for %.0f s, dropping it: %s", item.station_id, elapsed, detail
                 )
-                self._finish_wu(item, conn)
+                conn = self._finish_wu(item, conn)
                 self.state.proxy_result(item.station_id, False, detail, exhausted=True)
-                return
+                return conn
             self.state.proxy_result(item.station_id, False, detail)
             log.warning("forward for %s failed, retrying: %s", item.station_id, detail)
             self.stop.wait(self.cfg.retry_interval_s)
 
-    @staticmethod
-    def _finish_wu(item: WuItem, conn) -> None:
-        """Mark a forward delivered or dropped and remove its saved row, if it has one yet."""
+    def _finish_wu(self, item: WuItem, conn):
+        """Mark a forward delivered or dropped and remove its saved row, if it has one yet.
+        Returns the worker's connection (None after a failure, so the next use reopens it)."""
         with item.lock:
             item.done = True
             row_id = item.row_id
         if row_id is None:
-            return
+            return conn
         try:
+            if conn is None:
+                conn = db.connect(self.cfg.db_path)
             db.delete_wu(conn, row_id)
         except Exception:
-            log.exception("could not remove delivered forward %s from the queue table", row_id)
+            log.exception("could not remove finished forward %s from the queue table", row_id)
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    log.debug("closing the failed database connection also failed", exc_info=True)
+            conn = None
+        return conn
 
     # ---- nightly maintenance ----------------------------------------------------------
 

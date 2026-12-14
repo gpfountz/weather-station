@@ -39,8 +39,9 @@ class Config:
 
     # Weather Underground upstream. The console's request is forwarded here unchanged.
     wu_host: str = "weatherstation.wunderground.com"
-    wu_port: int = 80
     wu_scheme: str = "http"
+    # 0 means the scheme's usual port: 80 for http, 443 for https.
+    wu_port: int = 0
 
     # Retry behaviour. An item is retried every retry_interval_s, each attempt timing
     # out after attempt_timeout_s, until retry_window_s has passed since it arrived.
@@ -64,7 +65,7 @@ class Config:
     # Most stations the receiver will register; uploads from further new IDs are refused.
     max_stations: int = 10
     # A dateutc further than this from the arrival time is ignored; the arrival time is used.
-    max_clock_skew_s: float = 86400.0
+    max_clock_skew_s: float = 600.0
     # At most one upload per station is forwarded to Weather Underground in this many seconds;
     # the uploads in between are stored but not forwarded. 0 forwards every upload.
     wu_min_interval_s: float = 60.0
@@ -92,6 +93,18 @@ class Config:
     max_export_points: int = 250000
 
     extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    # Station keys from WS_STATION_KEYS in config/.env, as (station ID, key) pairs. A station
+    # listed here must send that key as PASSWORD, or its uploads are refused. Never in repr.
+    station_keys: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.wu_port:
+            object.__setattr__(self, "wu_port", 443 if self.wu_scheme == "https" else 80)
+
+    def station_key(self, station_id: str) -> str | None:
+        """The key a station must send, or None when it has none set."""
+        return dict(self.station_keys).get(station_id)
 
     @property
     def db_path(self) -> Path:
@@ -127,8 +140,23 @@ def _flatten(raw: dict[str, Any]) -> dict[str, Any]:
     return flat
 
 
+def parse_station_keys(text: str) -> tuple[tuple[str, str], ...]:
+    """WS_STATION_KEYS: comma-separated STATION:KEY pairs, e.g. "KVABENTM9:abc123,TEST:test".
+    The key is everything after the first colon. Station IDs are matched in upper case."""
+    pairs = []
+    for item in text.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        station, sep, key = item.partition(":")
+        if not sep or not station.strip() or not key:
+            raise ValueError("WS_STATION_KEYS must be comma-separated STATION:KEY pairs")
+        pairs.append((station.strip().upper(), key))
+    return tuple(pairs)
+
+
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
-    """Load settings from TOML, then apply WS_DATA_DIR from the environment."""
+    """Load settings from TOML, then apply WS_DATA_DIR and WS_STATION_KEYS from the environment."""
     path = path or os.environ.get("WS_CONFIG") or "/config/config.toml"
     raw: dict[str, Any] = {}
     p = Path(path)
@@ -137,7 +165,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             raw = tomllib.load(handle)
 
     flat = _flatten(raw)
-    known = {f.name for f in fields(Config)} - {"extra"}
+    known = {f.name for f in fields(Config)} - {"extra", "station_keys"}
     unknown = sorted(set(flat) - known)
     if unknown:
         raise ValueError(f"unknown setting(s) in {p}: {', '.join(unknown)}")
@@ -146,12 +174,13 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
     if "data_dir" in values:
         values["data_dir"] = Path(values["data_dir"])
     for name in ("local_only_stations", "allowed_stations"):
-        if name in values:
-            values[name] = tuple(values[name])
+        if name in values:  # upper case, as uploads' station IDs are
+            values[name] = tuple(str(station).upper() for station in values[name])
 
     env_dir = os.environ.get("WS_DATA_DIR")
     if env_dir:
         values["data_dir"] = Path(env_dir)
+    values["station_keys"] = parse_station_keys(os.environ.get("WS_STATION_KEYS", ""))
 
     cfg = Config(**values)
     if cfg.wu_scheme not in ("http", "https"):
