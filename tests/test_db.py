@@ -18,6 +18,7 @@ import sqlite3
 import pytest
 
 from weather_common import db
+from weather_common.db.hourly import _hourly_upsert_sql
 from weather_common.parse import parse_upload
 
 
@@ -229,7 +230,10 @@ def put_old(c, ts, temp):
         f"VALUES ('K1', ?, ?, 'live', 0, {', '.join('?' * len(db.WEATHER_FIELDS))})",
         (ts, ts, *values),
     )
-    c.execute(db._HOURLY_UPSERT, db.hourly_row("K1", ts, {"tempf": temp}, 0.0))
+    c.execute(_V1_UPSERT, db.hourly_row("K1", ts, {"tempf": temp}, 0.0)[:-1])  # no rain_rate_max in version 1
+
+
+_V1_UPSERT = _hourly_upsert_sql(db.HOURLY_COLUMNS[:-1])
 
 
 def test_migration_keeps_the_first_copy_rebuilds_summaries_and_snapshots_first(tmp_path):
@@ -390,3 +394,20 @@ def test_migration_3_marks_existing_rows_as_summarised(tmp_path):
     n = c.execute("SELECT n FROM hourly").fetchone()[0]
     db.close_minutes(c, 2_000_000_000)
     assert c.execute("SELECT n FROM hourly").fetchone()[0] == n  # nothing counted twice
+
+
+def test_migration_4_fills_the_peak_rain_rate_from_stored_readings(tmp_path):
+    c, base = _version_1_database(tmp_path, duplicates=False)
+    c.execute("UPDATE readings SET rainin = ts % 7 * 0.1 WHERE ts < ?", (base + 240,))
+    c.commit()
+    db.init_db(c)
+    expected = c.execute("SELECT MAX(rainin) FROM readings").fetchone()[0]
+    assert c.execute("SELECT rain_rate_max FROM hourly").fetchone()[0] == pytest.approx(expected)
+
+
+def test_hourly_summaries_keep_the_peak_rain_rate(conn):
+    base = 1_800_000_000 - 1_800_000_000 % 3600
+    for i, rate in enumerate((0.0, 0.42, 0.18)):
+        put(conn, f"ID=K1&tempf=50&rainin={rate}", base + i * 60)
+    db.close_minutes(conn, base + 3600)
+    assert conn.execute("SELECT rain_rate_max FROM hourly").fetchone()[0] == pytest.approx(0.42)

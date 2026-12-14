@@ -416,15 +416,15 @@ function cumulative(vals) {
 }
 
 /* Each row: {id, name, unit, digits, series:[{key, label, color, kind:'line'|'dots'|'bars'|'cum', digits, own}], band, min, max, fixed, zero, fmt}.
-   A series with own: {span} gets its own scale from 0, labelled at the right edge in its colour (rain's interval
-   bars, which would be flat beside a running total). */
+   A series with own: {span} gets its own scale from 0, labelled at the right edge in its colour (rain rate, which
+   would be flat beside a running total). A series' own unit replaces the row's. */
 const CHARTS = [
   { id: "temp", name: "Temperature", unit: "°", span: 5, series: [{ key: "temp", label: "Temp", color: "--c1" }, { key: "dewpt", label: "Dew", color: "--c2" }], band: ["temp_lo", "temp_hi"] },
   { id: "humidity", name: "Humidity", unit: "%", digits: 0, series: [{ key: "humidity", label: "Humidity", color: "--c3" }], min: 0, max: 100, fixed: true },
   { id: "wind", name: "Wind", unit: " mph", zero: true, span: 5, series: [{ key: "wind", label: "Average", color: "--c2" }, { key: "gust", label: "Gust", color: "--c4" }] },
   { id: "dir", name: "Direction", unit: "°", digits: 0, series: [{ key: "dir", label: "From", color: "--c3", kind: "dots" }], min: 0, max: 360, fixed: true,
     fmt: (v) => `${compassPoint(v)} ${Math.round(v)}°`, yfmt: (v) => ({ 0: "N", 360: "N" })[v] ?? "" },
-  { id: "rain", name: "Rain", unit: " in", digits: 2, zero: true, span: 0.1, series: [{ key: "rain", label: "Running total", color: "--c1", kind: "cum" }, { key: "rain", label: "Interval", color: "--c2", kind: "bars", own: { span: 0.02 } }] },
+  { id: "rain", name: "Rain", unit: " in", digits: 2, zero: true, span: 0.1, series: [{ key: "rain", label: "Running total", color: "--c1", kind: "cum" }, { key: "rain_rate", label: "Rate", unit: " in/h", color: "--c2", own: { span: 0.1 } }] },
   { id: "baro", name: "Pressure", unit: " inHg", digits: 2, span: 0.1, series: [{ key: "baro", label: "Pressure", color: "--c5" }] },
   { id: "solar", name: "Solar", unit: " W/m²", digits: 0, zero: true, span: 100, series: [{ key: "solar", label: "Solar", color: "--c5" }] },
   { id: "uv", name: "UV index", unit: "", digits: 0, zero: true, span: 2, series: [{ key: "uv", label: "UV", color: "--c4" }] },
@@ -463,7 +463,7 @@ function labelRows() {
   const data = state.history;
   for (const row of chartState.rows) {
     const { spec, series } = row;
-    const fmt = (d, v) => (v === null || v === undefined ? "--" : spec.fmt ? spec.fmt(v) : `${v.toFixed(d.digits ?? spec.digits ?? 1)}${spec.unit}`);
+    const fmt = (d, v) => (v === null || v === undefined ? "--" : spec.fmt ? spec.fmt(v) : `${v.toFixed(d.digits ?? spec.digits ?? 1)}${d.unit ?? spec.unit}`);
     const at = (d) => (chartState.index === null ? d.vals[latestIndex(d.vals)] : d.vals[chartState.index]);
     const [main, ...rest] = series;
     let html = `<span>${spec.name}</span><b>${fmt(main, at(main))}</b>`;
