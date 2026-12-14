@@ -189,11 +189,11 @@ def _parse_when(text: str, zone: ZoneInfo, end_of_day: bool) -> int:
                 d += timedelta(days=1)
             return int(datetime.combine(d, dtime.min, tzinfo=zone).timestamp())
         parsed = datetime.fromisoformat(text)
-    except ValueError as exc:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=zone)
+        return int(parsed.timestamp())
+    except (ValueError, OverflowError) as exc:  # OverflowError: a date such as 9999-12-31 plus a day
         raise BadRange(f"bad date: {text}") from exc
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=zone)
-    return int(parsed.timestamp())
 
 
 def resolve_range(
@@ -220,7 +220,7 @@ def resolve_range(
         last = _parse_when(end, zone, True) if end else stop
         if last <= first:
             raise BadRange("end must be after start")
-        return first, min(last, stop) if last > stop else last
+        return first, min(last, stop)
     raise BadRange(f"unknown range: {name}")
 
 
@@ -448,7 +448,7 @@ class DailyCache:
     """Daily summaries with the finished days kept in memory.
 
     Past days only change when older data is loaded (a backfill re-run, a dedupe), so they are
-    kept until the count of hourly rows or readings before today changes. That check is one
+    kept until the hourly rows before today change (their count or their sums). That check is one
     indexed query. When the local date moves on and nothing older changed, only the days since
     the last build are added, so the first visit after midnight is as quick as any other.
     Today, at most 24 hourly rows, is always computed fresh.
@@ -461,10 +461,15 @@ class DailyCache:
 
     @staticmethod
     def _mark(conn: sqlite3.Connection, station: str, day: int) -> tuple:
-        count, readings = conn.execute(
-            "SELECT COUNT(*), TOTAL(n) FROM hourly WHERE station_id = ? AND hour_start < ?", (station, day)
+        """What the cached days depend on. Besides the counts, a few sums of the values, so a day
+        reloaded with the same number of rows but different figures is noticed too."""
+        row = conn.execute(
+            "SELECT COUNT(*), TOTAL(n), TOTAL(temp_sum), TOTAL(temp_min), TOTAL(temp_max), TOTAL(rain_in), "
+            "TOTAL(gust_max), TOTAL(baro_min), TOTAL(baro_max), TOTAL(uv_max) "
+            "FROM hourly WHERE station_id = ? AND hour_start < ?",
+            (station, day),
         ).fetchone()
-        return (day, count, readings)
+        return (day, *row)
 
     def get(self, conn: sqlite3.Connection, station: str, now: float | None = None) -> list[dict]:
         today = local_day_start(time.time() if now is None else now, self.zone)
