@@ -38,10 +38,10 @@ def rain_delta(previous_daily: float | None, daily: float | None) -> float | Non
     return round(delta, 4)
 
 
-def _hourly_upsert_sql() -> str:
-    cols = ["station_id", "hour_start", *HOURLY_COLUMNS]
+def _hourly_upsert_sql(columns: list[str] = HOURLY_COLUMNS) -> str:
+    cols = ["station_id", "hour_start", *columns]
     sets = []
-    for c in HOURLY_COLUMNS:
+    for c in columns:
         if c.endswith("_min"):
             sets.append(
                 f"{c} = CASE WHEN excluded.{c} IS NULL THEN hourly.{c} "
@@ -78,6 +78,7 @@ def hourly_row(station_id: str, ts: int, v: dict[str, float | None], rain: float
         radians = math.radians(direction)
         row += [math.sin(radians), math.cos(radians), 1]
     row.append(rain if rain is not None else 0.0)
+    row.append(v.get("rainin"))  # rain_rate_max
     return row
 
 

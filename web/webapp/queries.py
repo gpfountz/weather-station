@@ -31,7 +31,7 @@ from weather_common.derived import compass_point, feels_like_f, local_day_start,
 
 STALE_AFTER_SECONDS = 300
 RANGES = {"24h": 1, "3d": 3, "5d": 5, "7d": 7, "14d": 14, "30d": 30, "3m": 91, "6m": 182, "1y": 365, "2y": 730}
-SERIES = ("temp", "temp_lo", "temp_hi", "dewpt", "humidity", "baro", "wind", "gust", "dir", "rain", "solar", "uv")
+SERIES = ("temp", "temp_lo", "temp_hi", "dewpt", "humidity", "baro", "wind", "gust", "dir", "rain", "rain_rate", "solar", "uv")
 STEP_SECONDS = {"minute": 60, "5min": 300, "hour": 3600, "day": 86400}
 
 
@@ -256,7 +256,7 @@ def _empty() -> dict[str, list]:
 def _minute_series(conn, station, first, last) -> tuple[list[int], dict[str, list]]:
     times, out = [], _empty()
     cur = conn.execute(
-        "SELECT ts, tempf, dewptf, humidity, baromin, windspeedmph, windgustmph, winddir, rain_delta_in, "
+        "SELECT ts, tempf, dewptf, humidity, baromin, windspeedmph, windgustmph, winddir, rain_delta_in, rainin, "
         "solarradiation, uv FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? ORDER BY ts",
         (station, first, last),
     )
@@ -272,18 +272,19 @@ def _minute_series(conn, station, first, last) -> tuple[list[int], dict[str, lis
         out["gust"].append(r["windgustmph"])
         out["dir"].append(r["winddir"])
         out["rain"].append(r["rain_delta_in"])
+        out["rain_rate"].append(r["rainin"])
         out["solar"].append(r["solarradiation"])
         out["uv"].append(r["uv"])
     return times, out
 
 
 class _Bucket:
-    __slots__ = ("cos", "gust", "has_rain", "hi", "lo", "n", "nd", "rain", "sin", "sums")
+    __slots__ = ("cos", "gust", "has_rain", "hi", "lo", "n", "nd", "rain", "rate", "sin", "sums")
 
     def __init__(self) -> None:
         self.sums: dict[str, float] = defaultdict(float)
         self.n: dict[str, int] = defaultdict(int)
-        self.lo = self.hi = self.gust = None
+        self.lo = self.hi = self.gust = self.rate = None
         self.sin = self.cos = 0.0
         self.nd = 0
         self.rain = 0.0
@@ -293,7 +294,7 @@ class _Bucket:
 def _five_minute_series(conn, station, first, last) -> tuple[list[int], dict[str, list]]:
     buckets: dict[int, _Bucket] = {}
     cur = conn.execute(
-        "SELECT ts, tempf, dewptf, humidity, baromin, windspeedmph, windgustmph, winddir, rain_delta_in, "
+        "SELECT ts, tempf, dewptf, humidity, baromin, windspeedmph, windgustmph, winddir, rain_delta_in, rainin, "
         "solarradiation, uv FROM readings WHERE station_id = ? AND ts >= ? AND ts < ? ORDER BY ts",
         (station, first, last),
     )
@@ -320,6 +321,8 @@ def _five_minute_series(conn, station, first, last) -> tuple[list[int], dict[str
         if r["rain_delta_in"] is not None:
             b.rain += r["rain_delta_in"]
             b.has_rain = True
+        if r["rainin"] is not None:
+            b.rate = r["rainin"] if b.rate is None else max(b.rate, r["rainin"])
     times, out = [], _empty()
     for ts in sorted(buckets):
         b = buckets[ts]
@@ -338,6 +341,7 @@ def _five_minute_series(conn, station, first, last) -> tuple[list[int], dict[str
         out["gust"].append(b.gust)
         out["dir"].append(_degrees(b.sin, b.cos, b.nd))
         out["rain"].append(_r(b.rain, 4) if b.has_rain else None)
+        out["rain_rate"].append(b.rate)
         out["solar"].append(mean("solar", 0))
         out["uv"].append(mean("uv", 1))
     return times, out
@@ -371,6 +375,8 @@ def _combine(rows: list[sqlite3.Row]) -> dict[str, float | None]:
         "gust": span("gust_max", max),
         "dir": _degrees(total("dir_sin"), total("dir_cos"), int(total("dir_n"))),
         "rain": _r(total("rain_in"), 4),
+        # Missing until the receiver has migrated the database to schema 4.
+        "rain_rate": span("rain_rate_max", max) if rows and "rain_rate_max" in rows[0].keys() else None,
         "solar": mean("solar", 0),
         "uv": mean("uv", 1),
     }
@@ -487,10 +493,15 @@ def _best(days: list[dict], key: str, at: str | None, largest: bool) -> dict | N
 
 
 def records(days: list[dict], zone: ZoneInfo, now: float | None = None) -> dict:
-    """Records for this month, this year and all time, from the daily summaries."""
+    """Records for this week, this month, this year and all time, from the daily summaries.
+
+    Every period is a calendar one in the station's time zone; the week starts on Sunday.
+    """
     now_local = datetime.fromtimestamp(time.time() if now is None else now, zone)
     month, year = now_local.strftime("%Y-%m"), now_local.strftime("%Y")
+    sunday = (now_local.date() - timedelta(days=(now_local.weekday() + 1) % 7)).isoformat()
     scopes = {
+        "week": [d for d in days if d["day"] >= sunday],
         "month": [d for d in days if d["day"].startswith(month)],
         "year": [d for d in days if d["day"].startswith(year)],
         "all": days,
@@ -517,7 +528,7 @@ def records(days: list[dict], zone: ZoneInfo, now: float | None = None) -> dict:
 CSV_COLUMNS = (
     ("temp", "temp_f"), ("temp_lo", "temp_low_f"), ("temp_hi", "temp_high_f"), ("dewpt", "dew_point_f"),
     ("humidity", "humidity_pct"), ("baro", "pressure_inhg"), ("wind", "wind_mph"), ("gust", "gust_mph"),
-    ("dir", "wind_dir_deg"), ("rain", "rain_in"), ("solar", "solar_wm2"), ("uv", "uv_index"),
+    ("dir", "wind_dir_deg"), ("rain", "rain_in"), ("rain_rate", "rain_rate_max_inh"), ("solar", "solar_wm2"), ("uv", "uv_index"),
 )
 
 

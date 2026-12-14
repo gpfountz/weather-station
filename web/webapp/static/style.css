@@ -195,9 +195,13 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 clamp(10px, 2.5vw, 24px) 16
 .table thead th { color: var(--muted); font-weight: 600; font-size: .74rem; }
 .table tbody tr:last-child td { border-bottom: 0; }
 .table td small { display: block; color: var(--muted); font-size: .7rem; }
+.rec td small { white-space: normal; }  /* dates wrap after a comma when the four columns need the room */
+.rec th .short { display: none; }
 @media (max-width: 700px) {
-  .rec td:first-child { white-space: normal; min-width: 6.5em; }
-  .rec td small { white-space: normal; }
+  .rec td:first-child { white-space: normal; min-width: 6em; }
+  .rec th, .rec td { padding-left: 4px; padding-right: 4px; }
+  .rec th .long { display: none; }  /* "Week", "Month", "Year" keep the columns narrow enough for a phone */
+  .rec th .short { display: inline; }
 }
 /* Records and daily summary: the first column stays in place while the other columns scroll sideways.
    Separate borders keep each cell's bottom line attached to the sticky cell, and the panel

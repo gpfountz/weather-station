@@ -191,6 +191,11 @@ def test_history_series_agree_across_resolutions(client):
     # Rain adds up the same whichever resolution is used, apart from the hours at the ends.
     assert abs(sum(v or 0 for v in minute["series"]["rain"]) - sum(v or 0 for v in hourly["series"]["rain"])) < 1.0
     assert max(hourly["series"]["gust"][1:-1]) <= max(minute["series"]["gust"]) + 0.01
+    # The peak rain rate is the same peak whichever resolution is used.
+    peak = max((v for v in minute["series"]["rain_rate"] if v is not None), default=None)
+    five = client.get("/api/history?range=24h&res=5min").json()
+    assert max((v for v in five["series"]["rain_rate"] if v is not None), default=None) == peak
+    assert max(hourly["series"]["rain_rate"][1:-1] or [0]) <= (peak or 0)
 
 
 def test_custom_range_by_local_dates(client):
@@ -219,11 +224,30 @@ def test_wind_direction_average_wraps_through_north(data_dir):
 
 def test_records_cover_the_edge_cases(client):
     r = client.get("/api/records").json()
-    assert set(r) == {"month", "year", "all"}
+    assert set(r) == {"week", "month", "year", "all"}
     allr = r["all"]
     assert allr["hottest"]["value"] > allr["coldest"]["value"]
     assert allr["strongest_gust"]["value"] >= 20
     assert allr["wettest_day"]["value"] > 0 and allr["days"] >= 40
+
+
+def test_records_week_is_the_calendar_week_from_sunday():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from webapp import queries
+
+    zone = ZoneInfo("America/New_York")
+    days = [{"day": f"2026-12-{n:02d}", "start": 0, "high": n, "high_at": None, "low": n, "low_at": None,
+             "rain": 0.1, "gust": n, "gust_at": None, "baro_hi": 30, "baro_lo": 29, "uv_max": 1} for n in range(1, 14)]
+    # Saturday Dec 12, 11 PM local: the week began Sunday Dec 6.
+    sat = datetime(2026, 12, 12, 23, tzinfo=zone).timestamp()
+    week = queries.records(days[:12], zone, now=sat)["week"]
+    assert week["days"] == 12 - 6 + 1 and week["coldest"]["day"] == "2026-12-06"
+    # Sunday Dec 13, just after midnight local: a new week with one day so far.
+    sun = datetime(2026, 12, 13, 0, 5, tzinfo=zone).timestamp()
+    week = queries.records(days, zone, now=sun)["week"]
+    assert week["days"] == 1 and week["hottest"]["day"] == "2026-12-13"
 
 
 def test_daily_table_by_month(client):
