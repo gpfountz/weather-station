@@ -15,7 +15,27 @@ const RES_NAME = { minute: "one reading per minute", "5min": "5 minute averages"
 
 // ---------------------------------------------------------------- formatting
 const num = (v, d = 1) => (v === null || v === undefined ? "--" : Number(v).toFixed(d));
-const fmtDate = (ts, o) => new Intl.DateTimeFormat("en-US", { timeZone: state.zone, ...o }).format(new Date(ts * 1000));
+// Date formatters are slow to build, so each set of options is built once (per time zone).
+const formatters = new Map();
+function formatter(o) {
+  const key = JSON.stringify([state.zone, o]);
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat("en-US", { timeZone: state.zone, ...o }));
+  return formatters.get(key);
+}
+const fmtDate = (ts, o) => formatter(o).format(new Date(ts * 1000));
+// The station's local midnight after the moment `ts` (epoch seconds), found from the zone's UTC offset.
+function zoneOffset(ts) {
+  const p = Object.fromEntries(formatter({ year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", hourCycle: "h23" })
+    .formatToParts(new Date(ts * 1000)).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) / 1000 - ts;
+}
+function nextLocalMidnight(ts) {
+  const local = new Date((ts + zoneOffset(ts)) * 1000);  // the local wall clock, read in UTC
+  const wall = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + 1) / 1000;
+  const guess = wall - zoneOffset(ts);
+  return wall - zoneOffset(guess);  // the offset at midnight itself, in case daylight saving changed that day
+}
+const esc = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const fmtFull = (ts, res) => res === "day" ? fmtDate(ts, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
   : fmtDate(ts, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 function ago(seconds) {
@@ -398,10 +418,10 @@ function timeTicks(t0, t1) {
     return out;
   }
   const days = span / 86400, every = days <= 8 ? 1 : days <= 20 ? 3 : days <= 45 ? 7 : days <= 200 ? 30 : days <= 800 ? 91 : 365;
-  const first = Math.ceil(t0 / 86400) * 86400;
+  // Ticks sit on the station's local midnights, not UTC ones (7 PM in New York in winter).
   let last = -1e9;
-  for (let t = first; t <= t1; t += 86400) {
-    const keep = every <= 7 ? Math.round((t - first) / 86400) % every === 0
+  for (let t = nextLocalMidnight(t0 - 1), i = 0; t <= t1; t = nextLocalMidnight(t), i++) {
+    const keep = every <= 7 ? i % every === 0
       : every === 30 ? fmtDate(t, { day: "numeric" }) === "1"
       : every === 91 ? fmtDate(t, { day: "numeric" }) === "1" && ["1", "4", "7", "10"].includes(fmtDate(t, { month: "numeric" }))
       : fmtDate(t, { day: "numeric", month: "numeric" }) === "1/1";
@@ -738,7 +758,7 @@ $("month").addEventListener("change", () => loadDaily($("month").value));
 async function loadStations() {
   const list = await api("/api/stations");
   const sel = $("station");
-  sel.innerHTML = list.map((s) => `<option value="${s.id}">${s.name === s.id ? s.id : `${s.name} (${s.id})`}</option>`).join("");
+  sel.innerHTML = list.map((s) => `<option value="${esc(s.id)}">${esc(s.name === s.id ? s.id : `${s.name} (${s.id})`)}</option>`).join("");
   $("picker-wrap").hidden = list.length < 2;
   $("title").classList.toggle("sr", list.length >= 2);  // the picker names the station, so the heading is kept for screen readers only
   const saved = store.get("station", "");
@@ -811,17 +831,24 @@ async function start() {
   setView(view);
   // The live reading every 5 s; the full current load (30-day ranges, rain totals) every 60 s.
   const updateCurrent = () => (Date.now() - (state.currentAt || 0) > 60000 ? loadCurrent() : loadLive());
+  // A tick is skipped while the last one's requests are still out (a slow NAS or VPN), so they never pile up.
+  let polling = false;
+  const poll = async () => {
+    if (!state.station) {  // opened before the first upload: look for a station again
+      const before = $("station").options.length;
+      await loadStations();
+      if (state.station && !before) { fitHeader(); syncRange(); await refresh(); }
+      return;
+    }
+    const jobs = [updateCurrent()];
+    if (state.view === "history" && (state.historyFailed || (state.range !== "custom" && Date.now() - state.historyAt > 60000))) jobs.push(loadHistory());
+    if (state.view === "records" && state.recordsFor !== state.station && !state.recordsBusy) jobs.push(loadRecords());  // retry after a failed load
+    await Promise.allSettled(jobs);
+  };
   setInterval(() => {
-    if (document.hidden) return;
-    if (state.view === "now") updateCurrent();
-    else if (state.view === "history") {
-      updateCurrent();
-      if (state.historyFailed || (state.range !== "custom" && Date.now() - state.historyAt > 60000)) loadHistory();
-    }
-    else {
-      updateCurrent();
-      if (state.recordsFor !== state.station && !state.recordsBusy) loadRecords();  // retry after a failed load
-    }
+    if (document.hidden || polling) return;
+    polling = true;
+    poll().catch(() => { /* each load reports its own errors */ }).finally(() => { polling = false; });
   }, 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 }

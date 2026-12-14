@@ -64,6 +64,20 @@ const sizes = { narrow: [320, 640], phone: [390, 844], ipad: [820, 1180], deskto
       await ctx.close();
     }
   }
+  // History day ticks fall on the station's local midnights, including across both daylight saving changes.
+  {
+    const page = await browser.newPage();
+    await page.goto("http://127.0.0.1:8099/");
+    await page.waitForFunction(() => document.getElementById("t-temp").textContent !== "--");
+    const bad = await page.evaluate(() => {
+      const spans = [[Date.UTC(2026, 2, 1) / 1000, Date.UTC(2026, 2, 15) / 1000], [Date.UTC(2026, 9, 25) / 1000, Date.UTC(2026, 10, 5) / 1000],
+        [Date.UTC(2025, 0, 1) / 1000, Date.UTC(2026, 11, 1) / 1000]];
+      return spans.flatMap(([a, b]) => timeTicks(a, b)).map((tk) => fmtDate(tk.t, { hour: "numeric", minute: "2-digit", hourCycle: "h23" }))
+        .filter((hm) => hm !== "00:00");
+    });
+    if (bad.length) fail(`history day ticks not at local midnight: ${bad.slice(0, 5).join(", ")}`);
+    await page.close();
+  }
   // Swipes on an emulated iPhone: left on Now goes to History; left on a History chart (which moves the cursor) stays.
   {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
