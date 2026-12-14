@@ -67,15 +67,17 @@ def wet(conn):
     rain_on(conn, "2026-11-20", 0.20)          # month, year
     rain_on(conn, "2026-12-01", 0.40, "14:30")  # month, year (just over 7 days back)
     rain_on(conn, "2026-12-01", 0.10, "15:30")  # inside the last 7 days: week too
+    rain_on(conn, "2026-12-05", 0.07, "14:30")  # just over 3 days back: week, not 3 day
+    rain_on(conn, "2026-12-06", 0.05)          # inside the last 3 days
     rain_on(conn, "2026-12-08", 0.25, "09:00")  # today
     put(conn, NOW, 0.25)
     return conn
 
 
-def test_totals_are_rolling_7_30_365_days_and_ignore_console_counters(wet):
-    assert queries.rain_totals(wet, "K1", NY, NOW) == {"weekly": 0.35, "monthly": 0.95, "yearly": 1.75}
+def test_totals_are_rolling_3_7_30_days_and_ignore_console_counters(wet):
+    assert queries.rain_totals(wet, "K1", NY, NOW) == {"3day": 0.30, "weekly": 0.47, "monthly": 1.07}
     c = queries.current(wet, "K1", NY, now=NOW)
-    assert (c["rain_daily"], c["rain_weekly"], c["rain_monthly"], c["rain_yearly"]) == (0.25, 0.35, 0.95, 1.75)
+    assert (c["rain_daily"], c["rain_3day"], c["rain_weekly"], c["rain_monthly"]) == (0.25, 0.30, 0.47, 1.07)
 
 
 @pytest.mark.parametrize("max_points", [None, 500])
@@ -87,5 +89,5 @@ def test_totals_match_the_history_view(wet, max_points):
 
 def test_no_rain_data_in_the_range_is_none_not_zero(conn):
     rain_on(conn, "2025-06-01", 0.5)
-    assert queries.rain_totals(conn, "K1", NY, NOW) == {"weekly": None, "monthly": None, "yearly": None}
-    assert queries.rain_totals(conn, "OTHER", NY, NOW) == {"weekly": None, "monthly": None, "yearly": None}
+    assert queries.rain_totals(conn, "K1", NY, NOW) == {"3day": None, "weekly": None, "monthly": None}
+    assert queries.rain_totals(conn, "OTHER", NY, NOW) == {"3day": None, "weekly": None, "monthly": None}
