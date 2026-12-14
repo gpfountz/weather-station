@@ -98,17 +98,19 @@ class HealthState:
             else:
                 self.db.failure.reason = reason
 
-    def proxy_result(self, station_id: str, ok: bool, detail: str, exhausted: bool = False) -> None:
-        """Record an attempt. A station counts as failing only once an item has
-        used up its whole retry window, and recovers on the next success."""
+    def proxy_result(self, station_id: str, ok: bool, detail: str, failing: bool = False,
+                     since: float | None = None) -> None:
+        """Record an attempt. A failed attempt marks the station failing only when `failing` is
+        set (the forward has failed for proxy_fail_after_s, or was dropped); `since` is when that
+        forward arrived. The next success clears it."""
         with self.lock:
             state = self.proxy.setdefault(station_id, ProxyState())
             state.last_result = detail if not ok else "ok"
             state.last_result_at = time.time()
             if ok:
                 state.failure = None
-            elif exhausted:
+            elif failing:
                 if state.failure is None:
-                    state.failure = Failure(detail, time.time())
+                    state.failure = Failure(detail, since or time.time())
                 else:
                     state.failure.reason = detail

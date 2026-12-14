@@ -21,11 +21,14 @@ the .env file, which compose passes to the containers as environment variables.
 
 from __future__ import annotations
 
+import logging
 import os
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -40,7 +43,8 @@ class Config:
     # Weather Underground upstream. The console's request is forwarded here unchanged.
     wu_host: str = "weatherstation.wunderground.com"
     wu_scheme: str = "http"
-    # 0 means the scheme's usual port: 80 for http, 443 for https.
+    # 0 means the scheme's usual port: 80 for http, 443 for https. The other scheme's usual
+    # port (https on 80, http on 443) can never work, so it is corrected with a warning.
     wu_port: int = 0
 
     # Retry behaviour. An item is retried every retry_interval_s, each attempt timing
@@ -48,6 +52,10 @@ class Config:
     attempt_timeout_s: float = 10.0
     retry_interval_s: float = 5.0
     retry_window_s: float = 300.0
+
+    # /health/proxy fails once a forward has been failing this long since it arrived. It is still
+    # retried until retry_window_s; this only makes the alert come sooner than the drop.
+    proxy_fail_after_s: float = 60.0
 
     # /health/console fails when a station has been silent this long.
     console_silence_s: float = 300.0
@@ -99,8 +107,11 @@ class Config:
     station_keys: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
-        if not self.wu_port:
-            object.__setattr__(self, "wu_port", 443 if self.wu_scheme == "https" else 80)
+        usual, other = (443, 80) if self.wu_scheme == "https" else (80, 443)
+        if self.wu_port == other:
+            log.warning("wu_port %d does not work with wu_scheme %r; using %d", other, self.wu_scheme, usual)
+        if not self.wu_port or self.wu_port == other:
+            object.__setattr__(self, "wu_port", usual)
 
     def station_key(self, station_id: str) -> str | None:
         """The key a station must send, or None when it has none set."""
