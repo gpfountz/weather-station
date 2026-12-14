@@ -146,8 +146,9 @@ Edit `config/config.toml` (all optional, the defaults are shown in `config.examp
 | Setting | Meaning |
 | --- | --- |
 | `allowed_stations` | empty accepts any station ID; list IDs to refuse all others (HTTP 403) |
+| `wu_scheme`, `wu_port` | how uploads are forwarded to Weather Underground (`http`; port 0 means 80 for http, 443 for https) |
 | `max_stations` | most stations that will auto-register (10) |
-| `max_clock_skew_s` | a `dateutc` further than this from arrival is replaced by the arrival time (1 day) |
+| `max_clock_skew_s` | a `dateutc` further than this from arrival is replaced by the arrival time (600 s) |
 | `retry_window_s`, `retry_interval_s`, `attempt_timeout_s` | retry window for database writes and forwards (300 s, 5 s, 10 s) |
 | `console_silence_s` | how long before `/health/console` fails (300 s) |
 | `snapshot_after_hour`, `snapshots_to_keep`, `snapshot_max_age_h` | nightly snapshot timing, retention and alert age |
@@ -156,7 +157,7 @@ Edit `config/config.toml` (all optional, the defaults are shown in `config.examp
 | `max_history_points`, `max_export_points` | size limits on history and CSV responses (20000, 250000) |
 | `local_only_stations`, `hide_test_station` | stations never forwarded (`TEST`), and whether the page hides them |
 
-`BIND_ADDR`, `WS_UID`, `WS_GID` and the API keys live in `config/.env`; changing them needs a redeploy (`sudo ./scripts/deploy_all.sh`) rather than a restart.
+`BIND_ADDR`, `WS_UID`, `WS_GID`, `WS_STATION_KEYS` and the API keys live in `config/.env`; changing them needs a redeploy (`sudo ./scripts/deploy_all.sh`) rather than a restart.
 
 ## Test data
 

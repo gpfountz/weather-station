@@ -416,11 +416,19 @@ def test_a_wrong_dateutc_is_ignored_and_the_arrival_time_is_stored(cfg, wu):
 
 
 def test_a_recent_dateutc_is_kept(cfg, wu):
+    stamp = time.strftime("%Y-%m-%d+%H:%M:%S", time.gmtime(time.time() - 300))
+    with TestClient(create_app(cfg)) as client:
+        upload(client, f"ID=KTEST1&tempf=1&dateutc={stamp}")
+        assert wait_for(lambda: len(readings(cfg)) == 1)
+    assert abs(readings(cfg)[0]["ts"] - (time.time() - 300)) < 5
+
+
+def test_a_dateutc_an_hour_off_is_replaced_by_the_arrival_time(cfg, wu):
     stamp = time.strftime("%Y-%m-%d+%H:%M:%S", time.gmtime(time.time() - 3600))
     with TestClient(create_app(cfg)) as client:
         upload(client, f"ID=KTEST1&tempf=1&dateutc={stamp}")
         assert wait_for(lambda: len(readings(cfg)) == 1)
-    assert abs(readings(cfg)[0]["ts"] - (time.time() - 3600)) < 5
+    assert abs(readings(cfg)[0]["ts"] - time.time()) < 5
 
 
 def test_only_allowed_stations_are_accepted_when_the_list_is_set(cfg, wu):
@@ -513,3 +521,79 @@ def test_an_idle_receiver_closes_finished_minutes(cfg, wu, monkeypatch):
 
         assert wait_for(closed)
     assert readings(cfg)[0]["hourly_done"] == 1
+
+
+# ---- station keys, worker robustness, error text (review 2026-12-14: M1, M2, M3, L9)
+
+
+def with_keys(cfg, **keys):
+    return type(cfg)(**{**cfg.__dict__, "station_keys": tuple(keys.items())})
+
+
+def test_a_station_with_a_key_must_send_it(cfg, wu, caplog):
+    keyed = with_keys(cfg, KTEST1="secretpw")
+    with caplog.at_level(logging.WARNING), TestClient(create_app(keyed)) as client:
+        assert upload(client).status_code == 200  # SAMPLE_QUERY carries PASSWORD=secretpw
+        for query in ("ID=KTEST1&PASSWORD=wrong&tempf=999&dateutc=now",
+                      "ID=KTEST1&tempf=999&dateutc=now",
+                      "ID=ktest1&PASSWORD=wrong&tempf=999&dateutc=now"):
+            r = upload(client, query)
+            assert r.status_code == 403 and "station key" in r.text
+        assert wait_for(lambda: len(readings(cfg)) == 1 and len(wu.requests) == 1)
+        time.sleep(0.3)
+    assert [r["tempf"] for r in readings(cfg)] == [51.8]  # the forged readings were neither stored
+    assert len(wu.requests) == 1  # nor forwarded
+    refusals = [r for r in caplog.records if "refusing uploads from KTEST1" in r.getMessage()]
+    assert len(refusals) == 1  # logged once, not on every upload
+    assert not any("PASSWORD=" in r.getMessage() or "secretpw" in r.getMessage() for r in caplog.records)
+
+
+def test_stations_without_a_key_are_accepted_as_before(cfg, wu):
+    keyed = with_keys(cfg, OTHER1="k")
+    with TestClient(create_app(keyed)) as client:
+        assert upload(client).status_code == 200
+        assert wait_for(lambda: len(readings(cfg)) == 1)
+
+
+def test_station_ids_are_upper_cased(cfg, wu):
+    with TestClient(create_app(cfg)) as client:
+        upload(client, f"ID=ktest1&tempf=1&dateutc={minutes_ago(2)}")
+        upload(client, f"ID=KTEST1&tempf=2&dateutc={minutes_ago(1)}")
+        assert wait_for(lambda: len(readings(cfg)) == 2)
+    assert {r["station_id"] for r in readings(cfg)} == {"KTEST1"}
+
+
+def test_a_forwarding_worker_survives_an_unexpected_error(cfg, wu, monkeypatch):
+    from receiver import service
+
+    real = service.send_to_wu
+    calls = {"n": 0}
+
+    def flaky(cfg_, path, raw_query):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("boom")
+        return real(cfg_, path, raw_query)
+
+    monkeypatch.setattr(service, "send_to_wu", flaky)
+    with TestClient(create_app(cfg)) as client:
+        upload(client, f"ID=KTEST1&tempf=1&dateutc={minutes_ago(2)}")
+        # The failure shows on the health check instead of vanishing with the thread.
+        assert wait_for(lambda: client.get("/health/proxy/KTEST1").status_code == 503)
+        assert "internal error: RuntimeError" in client.get("/health/proxy/KTEST1").text
+        upload(client, f"ID=KTEST1&tempf=2&dateutc={minutes_ago(1)}")
+        assert wait_for(lambda: len(wu.requests) == 1)  # the same worker carried on
+        assert wait_for(lambda: client.get("/health/proxy/KTEST1").status_code == 200)
+        conn = db.connect(cfg.db_path, read_only=True)
+        try:  # the dropped forward's saved row was removed too
+            assert wait_for(lambda: conn.execute("SELECT COUNT(*) FROM wu_queue").fetchone()[0] == 0)
+        finally:
+            conn.close()
+
+
+@pytest.mark.parametrize("query", ["ID=K1&PASSWORD=secretpw&x=\xe9", "ID=K1&PASSWORD=secretpw&x=a b", "ID=K1&PASSWORD=secretpw&x=\x01"])
+def test_forward_errors_never_raise_or_quote_the_request(cfg, query):
+    from receiver.forward import send_to_wu
+
+    ok, detail = send_to_wu(cfg, UPLOAD_PATH, query.encode().decode("unicode_escape"))
+    assert not ok and "secretpw" not in detail and "PASSWORD" not in detail

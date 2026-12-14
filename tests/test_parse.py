@@ -40,6 +40,20 @@ def test_password_mask_is_case_insensitive_and_works_at_the_start():
     assert mask_password("password=abc&ID=K1") == "password=***&ID=K1"
 
 
+def test_password_mask_catches_a_percent_encoded_key():
+    assert mask_password("ID=K1&PASS%57ORD=abc&tempf=1") == "ID=K1&PASS%57ORD=***&tempf=1"
+    assert parse_upload("ID=K1&PASS%57ORD=abc", 0.0).password == "abc"  # it is read as PASSWORD
+
+
+def test_the_password_is_kept_for_checking_but_never_shown():
+    up = parse_upload(SAMPLE_QUERY, 0.0)
+    assert up.password == "secretpw" and "secretpw" not in repr(up) and "secretpw" not in up.raw_masked
+
+
+def test_station_id_is_upper_cased():
+    assert parse_upload("ID=kvabentm9", 0.0).station_id == "KVABENTM9"
+
+
 def test_explicit_dateutc_is_used():
     up = parse_upload("ID=K1&dateutc=2026-12-06+20:38:18", received_at=5.0)
     assert up.ts == 1796589498

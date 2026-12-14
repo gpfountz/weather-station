@@ -17,9 +17,9 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote_plus
 
 # Query parameter (lower case) -> readings column. The console sends 'UV' in capitals.
 WEATHER_FIELDS: tuple[str, ...] = (
@@ -48,7 +48,6 @@ WEATHER_FIELDS: tuple[str, ...] = (
 )
 
 STATION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
-_PASSWORD_RE = re.compile(r"(?i)(^|&)(password=)[^&]*")
 
 
 class BadUpload(ValueError):
@@ -62,11 +61,20 @@ class Upload:
     values: dict[str, float | None]
     raw_masked: str  # the query string with the password replaced
     ts_adjusted: bool = False  # dateutc was too far from arrival, so the arrival time was used
+    # The station key the console sent, for checking against WS_STATION_KEYS. Kept out of repr
+    # so a logged Upload can never show it; it is never stored.
+    password: str | None = field(default=None, repr=False, compare=False)
 
 
 def mask_password(raw_query: str) -> str:
-    """Replace the PASSWORD value so the secret is never stored or logged."""
-    return _PASSWORD_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}***", raw_query)
+    """Replace the PASSWORD value so the secret is never stored or logged. The key is matched
+    the way parse_upload reads it (any case, percent-encoded or not)."""
+    parts = raw_query.split("&")
+    for i, part in enumerate(parts):
+        key, sep, _ = part.partition("=")
+        if sep and unquote_plus(key).lower() == "password":
+            parts[i] = f"{key}=***"
+    return "&".join(parts)
 
 
 def _to_float(text: str) -> float | None:
@@ -100,7 +108,8 @@ def parse_upload(raw_query: str, received_at: float, max_skew_s: float | None = 
     pairs = parse_qsl(raw_query, keep_blank_values=True)
     params = {key.lower(): value for key, value in pairs}
 
-    station_id = params.get("id", "")
+    # Station IDs are upper case, as Weather Underground shows them, so "kvabentm9" is not a second station.
+    station_id = params.get("id", "").upper()
     if not STATION_ID_RE.match(station_id):
         raise BadUpload("missing or invalid station ID")
 
@@ -116,4 +125,5 @@ def parse_upload(raw_query: str, received_at: float, max_skew_s: float | None = 
         ts_adjusted=adjusted,
         values=values,
         raw_masked=mask_password(raw_query),
+        password=params.get("password"),
     )

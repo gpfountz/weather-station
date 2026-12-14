@@ -40,3 +40,40 @@ def test_unknown_setting_is_an_error(tmp_path):
 def test_data_dir_comes_from_the_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("WS_DATA_DIR", str(tmp_path / "d"))
     assert load_config(tmp_path / "nope.toml").db_path == tmp_path / "d" / "weather.sqlite3"
+
+
+def test_station_keys_come_from_the_environment_and_never_show(tmp_path, monkeypatch):
+    monkeypatch.setenv("WS_STATION_KEYS", " kvabentm9:abc:def , TEST:t ")
+    cfg = load_config(tmp_path / "nope.toml")
+    assert cfg.station_key("KVABENTM9") == "abc:def" and cfg.station_key("TEST") == "t"
+    assert cfg.station_key("OTHER") is None
+    assert "abc" not in repr(cfg)
+
+
+@pytest.mark.parametrize("bad", ["KVABENTM9", ":abc", "KVABENTM9:"])
+def test_malformed_station_keys_are_an_error(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv("WS_STATION_KEYS", bad)
+    with pytest.raises(ValueError, match="WS_STATION_KEYS"):
+        load_config(tmp_path / "nope.toml")
+
+
+def test_station_keys_cannot_be_set_in_the_config_file(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text('station_keys = [["K1", "x"]]\n')
+    with pytest.raises(ValueError, match="station_keys"):
+        load_config(f)
+
+
+def test_the_forwarding_port_follows_the_scheme(tmp_path):
+    f = tmp_path / "c.toml"
+    assert load_config(tmp_path / "nope.toml").wu_port == 80
+    f.write_text('wu_scheme = "https"\n')
+    assert load_config(f).wu_port == 443
+    f.write_text('wu_scheme = "https"\nwu_port = 8443\n')
+    assert load_config(f).wu_port == 8443
+
+
+def test_station_lists_are_upper_cased(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text('allowed_stations = ["kvabentm9"]\n')
+    assert load_config(f).allowed_stations == ("KVABENTM9",)
