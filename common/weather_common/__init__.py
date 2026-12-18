@@ -14,4 +14,4 @@
 
 """Shared code for the weather station receiver and web page."""
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
