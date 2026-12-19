@@ -113,3 +113,26 @@ def test_the_example_config_is_valid():
     from pathlib import Path
 
     load_config(Path(__file__).resolve().parent.parent / "config.example" / "config.toml")
+
+
+def test_api_keys_come_from_the_environment_and_never_show(tmp_path, monkeypatch):
+    monkeypatch.setenv("WS_API_KEYS", " widget:0123456789abcdef , claude:fedcba9876543210:x ")
+    cfg = load_config(tmp_path / "none.toml")
+    assert cfg.api_keys == (("widget", "0123456789abcdef"), ("claude", "fedcba9876543210:x"))
+    assert "0123456789abcdef" not in repr(cfg)
+
+
+@pytest.mark.parametrize("bad", ["nokey", ":0123456789abcdef", "widget:short"])
+def test_malformed_api_keys_are_an_error(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv("WS_API_KEYS", bad)
+    with pytest.raises(ValueError, match="WS_API_KEYS"):
+        load_config(tmp_path / "none.toml")
+
+
+def test_mcp_allowed_hosts_must_be_a_list(tmp_path):
+    path = tmp_path / "c.toml"
+    path.write_text('[web]\nmcp_allowed_hosts = ["weather.example.com"]\n')
+    assert load_config(path).mcp_allowed_hosts == ("weather.example.com",)
+    path.write_text('[web]\nmcp_allowed_hosts = "weather.example.com"\n')
+    with pytest.raises(ValueError, match="must be a list"):
+        load_config(path)

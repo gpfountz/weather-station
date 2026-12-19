@@ -75,3 +75,7 @@ hide_test_station = false
 # A history response holds at most this many points; finer resolutions are coarsened to fit.
 max_history_points = 20000
 max_export_points = 250000
+# Host header values the MCP endpoint (/mcp) accepts, against DNS rebinding, e.g.
+# ["weather.example.com", "192.0.2.10:8091"]. Empty skips the Host check; requests from web pages
+# (with an Origin header) are refused either way. Read-only API keys go in .env as WS_API_KEYS.
+mcp_allowed_hosts = []

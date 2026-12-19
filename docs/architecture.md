@@ -69,7 +69,11 @@ SQLite in WAL mode, in a mounted volume (`data/`), UTC timestamps. The receiver 
 
 Source: `web/webapp/` (`app.py` routes, `queries.py` SQL and shaping, `static/` the single-page front end). It polls `/api/live` (the newest reading, today's ranges and the pressure trend) every 5 s and `/api/current` (adds the 30-day ranges and rain totals) every 60 s, and follows the device's light or dark setting. History is served at the resolution that fits the range (minute, 5-minute average, hourly, daily) and is coarsened automatically to at most 20,000 points; CSV export streams from the database. Imperial units, America/New_York display times, a station picker that remembers the last choice. A database error during a request is a 503, and `/health-web` reports whether the database is readable.
 
-**Speed.** A background thread in the web container rebuilds, once a minute, the slow figures behind `/api/current` (30-day ranges, 3-day, weekly and monthly rain) and the daily summaries behind Records, so page loads find them ready and the database stays in the NAS's memory. Past daily summaries are kept in memory; after midnight only the new day is added, unless older data changed (a backfill), which rebuilds them all. The page links `style.css` and `app.js` with `?v=<content hash>` and those are cached for a year, so a deploy changes their address; the page itself and every API reply are never cached. Replies over 1 KB are gzipped. On first load the page asks for the settings, the station list and the saved station's current conditions at the same time, and shows its loading message before any reply arrives.
+**Speed.** A background thread in the web container rebuilds, once a minute, the slow figures behind `/api/current` (30-day ranges, 3-day, weekly and monthly rain) and the daily summaries behind Records, so page loads find them ready and the database stays in the NAS's memory. Past daily summaries are kept in memory; after midnight only the new day is added, unless older data changed (a backfill), which rebuilds them all. The page links `style.css` and `app.js` with `?v=<content hash>` and those are cached for a year, so a deploy changes their address; the page itself and every reply of its own `/api/...` endpoints are never cached (the `/api/v1` replies carry short cache times). Replies over 1 KB are gzipped. On first load the page asks for the settings, the station list and the saved station's current conditions at the same time, and shows its loading message before any reply arrives.
+
+## REST API and MCP
+
+The web container also serves `/api/v1/...`, a versioned read-only REST API, and `/mcp`, an MCP endpoint (the official Python SDK, stateless Streamable HTTP, JSON replies) mounted as a route of the same app on the same port. Both go through `service.py`, as the page's endpoints do, so all three agree; `api_v1.py` only renames a few fields (`ts` to `observed_at`, `rain_daily` to `rain_today`), adds units, cache headers and one error shape, and `mcp_tools.py` wraps the same calls as tools with tighter size limits. Optional read-only keys (`WS_API_KEYS`) guard both; with none set they are open like the page. The page's own `/api/...` endpoints stay separate, so page changes never break a client. Details: [api.md](api.md).
 
 ## Code layout
 
@@ -82,7 +86,9 @@ common/weather_common/
                   (weather_common.db re-exports everything)
   backfill.py     history importer       cli.py   maintenance commands
   testdata.py     synthetic TEST station logs.py   rotating log files
-proxy/receiver/   the receiver            web/webapp/   the web page
+proxy/receiver/   the receiver
+web/webapp/       the web page: app.py routes, service.py shared reads, queries.py SQL,
+                  api_v1.py REST API, mcp_tools.py MCP tools, auth.py API keys, static/
 scripts/          deploy, rollback, header check, UI check helpers
 tests/            pytest; CI also runs ruff, mypy and a container smoke test
 ```

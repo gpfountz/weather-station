@@ -100,6 +100,14 @@ class Config:
     max_history_points: int = 20000
     # The same limit for a CSV export, which is streamed, so it can be larger.
     max_export_points: int = 250000
+    # Host header values the MCP endpoint (/mcp) accepts, e.g. ["weather.example.com", "10.0.0.5:8091"],
+    # against DNS rebinding. Empty skips the Host check; a request with an Origin header (a web
+    # page) is refused either way.
+    mcp_allowed_hosts: tuple[str, ...] = ()
+
+    # Read-only keys for /api/v1 and /mcp from WS_API_KEYS in config/.env, as (client name, key)
+    # pairs. None set (the default) leaves both open, like the page. Never in repr.
+    api_keys: tuple[tuple[str, str], ...] = field(default=(), repr=False)
 
     # Station keys from WS_STATION_KEYS in config/.env, as (station ID, key) pairs. A station
     # listed here must send that key as PASSWORD, or its uploads are refused. Never in repr.
@@ -165,8 +173,23 @@ def parse_station_keys(text: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
+def parse_api_keys(text: str) -> tuple[tuple[str, str], ...]:
+    """WS_API_KEYS: comma-separated NAME:KEY pairs, one per client, e.g. "widget:abc123,mcp:def456".
+    The name only labels the client in the log; the key is everything after the first colon."""
+    pairs = []
+    for item in text.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        name, sep, key = item.partition(":")
+        if not sep or not name.strip() or len(key) < 16:
+            raise ValueError("WS_API_KEYS must be comma-separated NAME:KEY pairs, each key at least 16 characters")
+        pairs.append((name.strip(), key))
+    return tuple(pairs)
+
+
 def load_config(path: str | os.PathLike[str] | None = None) -> Config:
-    """Load settings from TOML, then apply WS_DATA_DIR and WS_STATION_KEYS from the environment."""
+    """Load settings from TOML, then apply WS_DATA_DIR, WS_STATION_KEYS and WS_API_KEYS from the environment."""
     path = path or os.environ.get("WS_CONFIG") or "/config/config.toml"
     raw: dict[str, Any] = {}
     p = Path(path)
@@ -175,7 +198,7 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             raw = tomllib.load(handle)
 
     flat = _flatten(raw)
-    known = {f.name for f in fields(Config)} - {"station_keys"}
+    known = {f.name for f in fields(Config)} - {"station_keys", "api_keys"}
     unknown = sorted(set(flat) - known)
     if unknown:
         raise ValueError(f"unknown setting(s) in {p}: {', '.join(unknown)}")
@@ -188,11 +211,16 @@ def load_config(path: str | os.PathLike[str] | None = None) -> Config:
             raise ValueError(f'{name} must be a list, e.g. {name} = ["{values[name]}"]')
         if name in values:  # upper case, as uploads' station IDs are
             values[name] = tuple(str(station).upper() for station in values[name])
+    if "mcp_allowed_hosts" in values:
+        if isinstance(values["mcp_allowed_hosts"], str):
+            raise ValueError('mcp_allowed_hosts must be a list, e.g. mcp_allowed_hosts = ["weather.example.com"]')
+        values["mcp_allowed_hosts"] = tuple(str(host) for host in values["mcp_allowed_hosts"])
 
     env_dir = os.environ.get("WS_DATA_DIR")
     if env_dir:
         values["data_dir"] = Path(env_dir)
     values["station_keys"] = parse_station_keys(os.environ.get("WS_STATION_KEYS", ""))
+    values["api_keys"] = parse_api_keys(os.environ.get("WS_API_KEYS", ""))
 
     cfg = Config(**values)
     check(cfg)

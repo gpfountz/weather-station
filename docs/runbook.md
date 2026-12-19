@@ -157,8 +157,9 @@ Edit `config/config.toml` (all optional, the defaults are shown in `config.examp
 | `wu_idle_timeout_s` | an idle forwarding worker stops after this long (600 s) |
 | `max_history_points`, `max_export_points` | size limits on history and CSV responses (20000, 250000) |
 | `local_only_stations`, `hide_test_station` | stations never forwarded (`TEST`), and whether the page hides them |
+| `mcp_allowed_hosts` | Host header values `/mcp` accepts (empty: any); see [api.md](api.md) |
 
-`BIND_ADDR`, `WS_UID`, `WS_GID`, `WS_STATION_KEYS` and the API keys live in `config/.env`; changing them needs a redeploy (`sudo ./scripts/deploy_all.sh`) rather than a restart.
+`BIND_ADDR`, `WS_UID`, `WS_GID`, `WS_STATION_KEYS`, `WS_API_KEYS` (read-only keys for `/api/v1` and `/mcp`) and the backfill API keys live in `config/.env`; changing them needs a redeploy (`sudo ./scripts/deploy_all.sh`) rather than a restart.
 
 ## Test data
 
