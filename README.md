@@ -70,6 +70,10 @@ Desktop, History (last month) and Records:
   <img src="docs/images/desktop-records-dark.png" alt="Records view, dark mode" width="49%">
 </p>
 
+## API and MCP
+
+The web container also serves a read-only, versioned REST API at `/api/v1/` (stations, a compact widget reply, current conditions, history, daily summaries, records) and an MCP endpoint at `/mcp`, so Claude Code or Claude Desktop on the LAN or VPN can answer questions about current and past weather. Both are open like the page unless read-only keys are set in `WS_API_KEYS`. See [docs/api.md](docs/api.md).
+
 ## TEST station
 
 `python -m weather_common.testdata` creates synthetic data for the station `TEST`, which is never forwarded to Weather Underground and never fails a health check:

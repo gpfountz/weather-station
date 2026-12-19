@@ -12,7 +12,7 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
-"""The web page and its read-only JSON API."""
+"""The web page, its JSON endpoints, the read-only /api/v1 REST API and the MCP endpoint."""
 
 from __future__ import annotations
 
@@ -23,17 +23,18 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from weather_common import db
 from weather_common.config import Config, load_config
 
-from . import queries
+from . import api_v1, queries
+from .auth import ApiKeyMiddleware
+from .mcp_tools import build_mcp, mcp_security
+from .service import REFRESH_SECONDS, WeatherData
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -41,10 +42,6 @@ NO_CACHE = {"Cache-Control": "no-store"}
 KEEP_A_YEAR = "public, max-age=31536000, immutable"
 # The page links these with ?v=<content hash>, so a deploy changes their address.
 VERSIONED = ("style.css", "app.js")
-# How often the background refresher rebuilds the slow figures, and how old they may be before
-# a request recomputes them itself (when the refresher is not running, as in tests).
-REFRESH_SECONDS = 60
-EXTRAS_MAX_AGE = 2 * REFRESH_SECONDS
 
 
 def file_version(path: Path) -> str:
@@ -80,40 +77,24 @@ def versioned_index(versions: dict[str, str]) -> str:
 
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or load_config()
-    zone = ZoneInfo(cfg.timezone)
-    days_cache = queries.DailyCache(zone)
-    # station -> (time.monotonic() when computed, the slow part of /api/current)
-    extras_cache: dict[str, tuple[float, dict]] = {}
+    data = WeatherData(cfg)
+    zone = data.zone
     versions = {name: file_version(STATIC / name) for name in VERSIONED}
     index_page = versioned_index(versions)
-
-    def extras(conn: sqlite3.Connection, station: str, ts: int, fresh: bool = False) -> dict:
-        held = extras_cache.get(station)
-        if fresh or held is None or time.monotonic() - held[0] > EXTRAS_MAX_AGE:
-            held = (time.monotonic(), queries.current_extras(conn, station, zone, ts, time.time(), cfg.max_history_points))
-            extras_cache[station] = held
-        return held[1]
-
-    def refresh_once() -> None:
-        """Rebuild each station's daily summaries (only new days after midnight) and the slow
-        figures of the Now view, so page loads find them ready. It also keeps the database's
-        pages in the NAS's memory, so the first load of the morning does not wait on the disk."""
-        conn = db.connect(cfg.db_path, read_only=True)
-        try:
-            for s in queries.list_stations(conn, cfg.local_only_stations, cfg.hide_test_station):
-                days_cache.get(conn, s["id"])
-                newest = conn.execute("SELECT MAX(ts) FROM readings WHERE station_id = ?", (s["id"],)).fetchone()[0]
-                if newest is not None:
-                    extras(conn, s["id"], newest, fresh=True)
-        finally:
-            conn.close()
+    mcp = build_mcp(data)
+    mcp_app = mcp.streamable_http_app(
+        streamable_http_path="/mcp",
+        stateless_http=True,
+        json_response=True,
+        transport_security=mcp_security(cfg),
+    )
 
     def refresher(stop: threading.Event) -> None:
         started = time.monotonic()
         first = True
         while not stop.is_set():
             try:
-                refresh_once()
+                data.refresh_once()
                 if first:
                     log.info("daily summaries and current figures ready in %.1f s", time.monotonic() - started)
             except sqlite3.Error as exc:
@@ -127,29 +108,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         stop = threading.Event()
         threading.Thread(target=refresher, args=(stop,), name="refresher", daemon=True).start()
-        yield
+        async with mcp.session_manager.run():
+            yield
         stop.set()
 
     app = FastAPI(title="Weather station web", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     # Compress JSON, HTML, CSS and JS; small replies are not worth it.
     app.add_middleware(GZipMiddleware, minimum_size=1000)
-
-    def open_db(shared: bool = False) -> sqlite3.Connection:
-        try:
-            return db.connect(cfg.db_path, read_only=True, shared=shared)
-        except sqlite3.Error as exc:
-            log.warning("database not readable: %s", exc)
-            raise HTTPException(503, "database not available") from exc
-
-    def visible(conn: sqlite3.Connection, station: str | None) -> str:
-        stations = queries.list_stations(conn, cfg.local_only_stations, cfg.hide_test_station)
-        if not stations:
-            raise HTTPException(404, "no stations yet")
-        if station is None:
-            return stations[0]["id"]
-        if station not in {s["id"] for s in stations}:
-            raise HTTPException(404, f"unknown station: {station}")
-        return station
+    # Read-only keys (WS_API_KEYS) for /api/v1 and /mcp; with none set, both are open like the page.
+    app.add_middleware(ApiKeyMiddleware, keys=cfg.api_keys)
 
     def reply(payload) -> JSONResponse:
         return JSONResponse(payload, headers=NO_CACHE)
@@ -158,12 +125,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def database_error(request: Request, exc: sqlite3.Error) -> JSONResponse:
         """A database that is unreadable mid-request (not just unopenable) is a 503, not a crash."""
         log.warning("database error on %s: %s", request.url.path, exc)
+        if api_v1.is_v1(request):
+            return api_v1.error_response(503, "database not available")
         return JSONResponse({"detail": "database not available"}, status_code=503, headers=NO_CACHE)
+
+    api_v1.install_error_handlers(app)
+    app.include_router(api_v1.create_router(data))
+    # The MCP endpoint is a plain route of this app, so it shares the port and the middleware.
+    app.router.routes.extend(mcp_app.routes)
 
     @app.get("/health-web")
     def health_web() -> PlainTextResponse:
         """Healthy only when the database can be opened read-only and read."""
-        conn = open_db()
+        conn = data.open_db()
         try:
             conn.execute("SELECT id FROM stations LIMIT 1").fetchall()
         except sqlite3.Error as exc:
@@ -179,43 +153,27 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/api/stations")
     def api_stations():
-        conn = open_db()
+        conn = data.open_db()
         try:
-            return reply(queries.list_stations(conn, cfg.local_only_stations, cfg.hide_test_station))
+            return reply(data.stations(conn))
         finally:
             conn.close()
 
     @app.get("/api/current")
     def api_current(station: str | None = None):
-        conn = open_db()
+        conn = data.open_db()
         try:
-            sid = visible(conn, station)
-            data = queries.live(conn, sid, zone)
-            if data is not None:
-                data.update(extras(conn, sid, data["ts"]))
+            return reply(data.current(conn, data.visible(conn, station)))
         finally:
             conn.close()
-        if data is None:
-            raise HTTPException(404, "no readings yet")
-        return reply(data)
 
     @app.get("/api/live")
     def api_live(station: str | None = None):
-        conn = open_db()
+        conn = data.open_db()
         try:
-            data = queries.live(conn, visible(conn, station), zone)
+            return reply(data.live(conn, data.visible(conn, station)))
         finally:
             conn.close()
-        if data is None:
-            raise HTTPException(404, "no readings yet")
-        return reply(data)
-
-    def load_history(conn, station, range_, start, end, res):
-        try:
-            first, last = queries.resolve_range(conn, station, range_, start, end, zone)
-            return queries.history(conn, station, first, last, zone, res, cfg.max_history_points)
-        except queries.BadRange as exc:
-            raise HTTPException(400, str(exc)) from exc
 
     @app.get("/api/history")
     def api_history(
@@ -225,9 +183,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         end: str | None = None,
         res: str | None = Query(None, pattern="^(minute|5min|hour|day)$"),
     ):
-        conn = open_db()
+        conn = data.open_db()
         try:
-            return reply(load_history(conn, visible(conn, station), range, start, end, res))
+            return reply(data.history(conn, data.visible(conn, station), range, start, end, res))
         finally:
             conn.close()
 
@@ -240,9 +198,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         res: str | None = Query(None, pattern="^(minute|5min|hour|day)$"),
     ):
         # The connection is used while the response streams, from the server's worker threads.
-        conn = open_db(shared=True)
+        conn = data.open_db(shared=True)
         try:
-            sid = visible(conn, station)
+            sid = data.visible(conn, station)
             try:
                 first, last = queries.resolve_range(conn, sid, range, start, end, zone)
             except queries.BadRange as exc:
@@ -252,8 +210,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             if resolution == "minute":
                 lines = queries.minute_csv_lines(conn, sid, first, last, zone)
             else:
-                data = queries.history(conn, sid, first, last, zone, resolution)
-                lines = queries.csv_lines(data, zone)
+                hist = queries.history(conn, sid, first, last, zone, resolution)
+                lines = queries.csv_lines(hist, zone)
         except BaseException:
             conn.close()
             raise
@@ -268,22 +226,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
         return StreamingResponse(stream(), media_type="text/csv", headers=headers)
 
-    def daily(conn, station):
-        return days_cache.get(conn, station)
-
     @app.get("/api/records")
     def api_records(station: str | None = None):
-        conn = open_db()
+        conn = data.open_db()
         try:
-            return reply(queries.records(daily(conn, visible(conn, station)), zone))
+            return reply(data.records(conn, data.visible(conn, station)))
         finally:
             conn.close()
 
     @app.get("/api/daily")
     def api_daily(station: str | None = None, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$")):
-        conn = open_db()
+        conn = data.open_db()
         try:
-            days = daily(conn, visible(conn, station))
+            days = data.daily(conn, data.visible(conn, station))
         finally:
             conn.close()
         months = sorted({d["day"][:7] for d in days}, reverse=True)

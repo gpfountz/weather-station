@@ -81,10 +81,12 @@ services:
       - no-new-privileges:true
     ports:
       - "${BIND_ADDR:?set BIND_ADDR in config/.env}:8091:8091"
-    # No env_file and only config.toml: the web page needs none of the secrets in config/.env.
+    # No env_file and only config.toml: the web page needs none of the secrets in config/.env
+    # except the optional read-only API keys, passed on by name.
     environment:
       WS_CONFIG: /config/config.toml
       WS_DATA_DIR: /data
+      WS_API_KEYS: ${WS_API_KEYS:-}
     volumes:
       - ./config/config.toml:/config/config.toml:ro
       # Mounted read-write because SQLite needs its -shm file; the web page opens

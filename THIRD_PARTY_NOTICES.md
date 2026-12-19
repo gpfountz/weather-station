@@ -15,7 +15,16 @@ Nothing from other projects is copied into this repository. The container images
 | uvicorn | BSD-3-Clause |
 | click, h11 (via uvicorn) | BSD-3-Clause, MIT |
 | tzdata | Apache-2.0 |
+| mcp, mcp-types | MIT |
+| httpx2, httpcore2 (via mcp) | BSD-3-Clause |
+| jsonschema, jsonschema-specifications, referencing, rpds-py, attrs (via mcp) | MIT |
+| pyjwt (via mcp) | MIT |
+| cryptography (via mcp/pyjwt) | Apache-2.0 OR BSD-3-Clause |
+| cffi, pycparser (via cryptography) | MIT-0, BSD-3-Clause |
+| python-multipart (via mcp) | Apache-2.0 |
+| sse-starlette (via mcp) | BSD-3-Clause |
+| truststore (via httpx2) | MIT |
 
 The images are based on `python:3.15-slim` (Python under the PSF license, on Debian; Debian's packages are under their own licenses). Test-only packages in `requirements-dev.txt` are not part of any image.
 
-This is an inventory, not legal advice. It was checked against the packages' own metadata on 18 December 2026 and has not been checked against the contents of a built image.
+This is an inventory, not legal advice. It was checked against the packages' own metadata on 19 December 2026 and has not been checked against the contents of a built image.
