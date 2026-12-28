@@ -228,6 +228,8 @@ def test_a_head_request_is_not_an_upload(cfg, wu):
     with TestClient(create_app(cfg)) as client:
         r = client.head(f"{UPLOAD_PATH}?{SAMPLE_QUERY}")
         assert r.status_code == 405 and r.headers["allow"] == "GET"
+        other = client.post(UPLOAD_PATH)
+        assert other.status_code == 405 and "GET" in other.headers["allow"]
         time.sleep(0.2)
     assert readings(cfg) == [] and wu.requests == []
 

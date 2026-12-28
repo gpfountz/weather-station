@@ -54,11 +54,6 @@ def create_app(cfg: Config) -> FastAPI:
 
     app = FastAPI(title="Weather station receiver", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
-    @app.head(UPLOAD_PATH)
-    def refuse_head_upload() -> PlainTextResponse:
-        """FastAPI answers HEAD by running the GET route, which here would store and forward a reading."""
-        return PlainTextResponse(status_code=405, headers={"Allow": "GET"})
-
     @app.get(UPLOAD_PATH)
     def upload(request: Request) -> PlainTextResponse:
         raw_query = request.scope["query_string"].decode("latin-1")
@@ -76,6 +71,12 @@ def create_app(cfg: Config) -> FastAPI:
         request.app.state.receiver.submit(parsed, request.url.path, raw_query, received_at)
         # The same body Weather Underground returns, so the console is satisfied at once.
         return PlainTextResponse("success\n")
+
+    @app.head(UPLOAD_PATH)
+    def refuse_head_upload() -> PlainTextResponse:
+        """FastAPI answers HEAD by running the GET route, which here would store and forward a reading."""
+        # Declared after the GET route, so that other methods are still answered for GET.
+        return PlainTextResponse(status_code=405, headers={"Allow": "GET"})
 
     @app.get("/health-proxy")
     def health_proxy_process() -> PlainTextResponse:
