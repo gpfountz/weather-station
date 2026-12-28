@@ -54,6 +54,11 @@ def create_app(cfg: Config) -> FastAPI:
 
     app = FastAPI(title="Weather station receiver", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
+    @app.head(UPLOAD_PATH)
+    def refuse_head_upload() -> PlainTextResponse:
+        """FastAPI answers HEAD by running the GET route, which here would store and forward a reading."""
+        return PlainTextResponse(status_code=405, headers={"Allow": "GET"})
+
     @app.get(UPLOAD_PATH)
     def upload(request: Request) -> PlainTextResponse:
         raw_query = request.scope["query_string"].decode("latin-1")

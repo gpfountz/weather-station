@@ -16,7 +16,8 @@ Nothing from other projects is copied into this repository. The container images
 | click, h11 (via uvicorn) | BSD-3-Clause, MIT |
 | tzdata | Apache-2.0 |
 | mcp, mcp-types | MIT |
-| httpx2, httpcore2 (via mcp) | BSD-3-Clause |
+| httpx2 (via mcp) | BSD-3-Clause AND MIT |
+| httpcore2 (via httpx2) | BSD-3-Clause |
 | jsonschema, jsonschema-specifications, referencing, rpds-py, attrs (via mcp) | MIT |
 | pyjwt (via mcp) | MIT |
 | cryptography (via mcp/pyjwt) | Apache-2.0 OR BSD-3-Clause |
