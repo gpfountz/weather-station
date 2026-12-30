@@ -212,7 +212,6 @@ def test_deploy_all_pulls_once_then_proxy_then_web(env):
 @pytest.mark.parametrize(
     "extra, message",
     [
-        ({"STUB_UID": 1000}, "run this with sudo"),
         ({"STUB_HOSTNAME": "macbook"}, "not 'diskstation'"),
         ({"STUB_BRANCH": "feature-x"}, "not main"),
         ({"STUB_DIRTY": " M proxy/receiver/app.py"}, "local changes"),
@@ -423,3 +422,37 @@ def test_a_missing_config_toml_is_created_empty(env):
     assert not (root / "config" / "config.toml").exists()
     assert run(root, environment, "deploy_web.sh").returncode == 0
     assert (root / "config" / "config.toml").read_text() == ""
+
+
+def test_reruns_itself_through_sudo_when_not_root(env, tmp_path):
+    root, environment, log = env
+    sudo = tmp_path / "bin" / "sudo"
+    sudo.write_text(
+        '#!/bin/bash\necho "sudo $*" >> "$STUB_LOG"\n[ "$1" = "--" ] && shift\n'
+        'STUB_UID=0 exec "$@"\n'
+    )
+    sudo.chmod(sudo.stat().st_mode | stat.S_IEXEC)
+    result = run(root, environment, "deploy_proxy.sh", STUB_UID=1000)
+    assert result.returncode == 0, result.stderr
+    assert "re-running with sudo" in result.stdout
+    assert f"sudo -- bash {root}/scripts/deploy_proxy.sh" in calls(log)
+
+
+def test_rollback_passes_its_arguments_through_sudo(env, tmp_path):
+    root, environment, log = env
+    sudo = tmp_path / "bin" / "sudo"
+    sudo.write_text('#!/bin/bash\necho "sudo $*" >> "$STUB_LOG"\n')
+    sudo.chmod(sudo.stat().st_mode | stat.S_IEXEC)
+    run(root, environment, "rollback.sh", "1a2b3c4", "--only", "web", STUB_UID=1000)
+    assert f"sudo -- bash {root}/scripts/rollback.sh 1a2b3c4 --only web" in calls(log)
+
+
+def test_stops_when_sudo_fails_and_touches_nothing(env, tmp_path):
+    root, environment, log = env
+    sudo = tmp_path / "bin" / "sudo"
+    sudo.write_text('#!/bin/bash\necho "sudo: 3 incorrect password attempts" >&2\nexit 1\n')
+    sudo.chmod(sudo.stat().st_mode | stat.S_IEXEC)
+    result = run(root, environment, "deploy_all.sh", STUB_UID=1000)
+    assert result.returncode != 0
+    assert not any("docker" in line or "git" in line for line in calls(log))
+    assert not (root / ".deployed").exists()
