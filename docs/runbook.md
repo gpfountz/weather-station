@@ -25,7 +25,7 @@ tail -20 data/logs/receiver.log
 
 ```
 cd /volume1/docker/weather-station
-sudo ./scripts/deploy_all.sh        # or deploy_proxy.sh / deploy_web.sh
+./scripts/deploy_all.sh        # or deploy_proxy.sh / deploy_web.sh
 sleep 70; sudo docker logs --tail 15 weather-station-proxy
 ```
 
@@ -41,9 +41,9 @@ ls -ln data | head
 ## Rolling back
 
 ```
-sudo ./scripts/rollback.sh                  # both services back to the previous good deploy
-sudo ./scripts/rollback.sh 1a2b3c4          # both to the image built from that commit
-sudo ./scripts/rollback.sh --only proxy
+./scripts/rollback.sh                  # both services back to the previous good deploy
+./scripts/rollback.sh 1a2b3c4          # both to the image built from that commit
+./scripts/rollback.sh --only proxy
 ```
 
 This swaps images only; the clone stays on the newer commit, so the next deploy builds `main` again. The last 5 images are kept (`sudo docker images weather-station-proxy`). If the release included a **database migration**, an older receiver will refuse to start ("database schema N is newer than this code"); restore the pre-migration snapshot first (next section).
@@ -134,7 +134,7 @@ The user comes from `WS_UID` and `WS_GID` in `config/.env`, else from the user w
 
 ```
 printf 'WS_UID=%s\nWS_GID=%s\n' "$(id -u)" "$(id -g)" >> config/.env   # only if not already there
-sudo ./scripts/deploy_all.sh                           # recreates the containers as that user and fixes data/
+./scripts/deploy_all.sh                           # recreates the containers as that user and fixes data/
 ```
 
 Do not run the receiver as root as a workaround: with all capabilities dropped, root cannot write files owned by another user.
@@ -159,7 +159,7 @@ Edit `config/config.toml` (all optional, the defaults are shown in `config.examp
 | `local_only_stations`, `hide_test_station` | stations never forwarded (`TEST`), and whether the page hides them |
 | `mcp_allowed_hosts` | Host header values `/mcp` accepts (empty: any); see [api.md](api.md) |
 
-`BIND_ADDR`, `WS_UID`, `WS_GID`, `WS_STATION_KEYS`, `WS_API_KEYS` (read-only keys for `/api/v1` and `/mcp`) and the backfill API keys live in `config/.env`; changing them needs a redeploy (`sudo ./scripts/deploy_all.sh`) rather than a restart.
+`BIND_ADDR`, `WS_UID`, `WS_GID`, `WS_STATION_KEYS`, `WS_API_KEYS` (read-only keys for `/api/v1` and `/mcp`) and the backfill API keys live in `config/.env`; changing them needs a redeploy (`./scripts/deploy_all.sh`) rather than a restart.
 
 ## Test data
 

@@ -1,6 +1,6 @@
 # Deploying on the DiskStation
 
-Everything runs from one clone at `/volume1/docker/weather-station`. Deploying is: SSH in, change to that folder, run a script with `sudo`.
+Everything runs from one clone at `/volume1/docker/weather-station`. Deploying is: SSH in, change to that folder, run a script (it re-runs itself through `sudo`, which asks for your password).
 
 ## First time
 
@@ -41,18 +41,18 @@ Everything runs from one clone at `/volume1/docker/weather-station`. Deploying i
 
    Edit `config/.env` and set `BIND_ADDR` to the DiskStation's IoT-network (LAN2) address.
 
-6. **Deploy:** `sudo ./scripts/deploy_all.sh`
+6. **Deploy:** `./scripts/deploy_all.sh`
 
 ## Every time
 
 ```
 cd /volume1/docker/weather-station
-sudo ./scripts/deploy_proxy.sh   # the receiver only
-sudo ./scripts/deploy_web.sh     # the web page only
-sudo ./scripts/deploy_all.sh     # both, pulling once
+./scripts/deploy_proxy.sh   # the receiver only
+./scripts/deploy_web.sh     # the web page only
+./scripts/deploy_all.sh     # both, pulling once
 ```
 
-Each script checks it is running as root on the host named `diskstation` (DSM's default name; for another name run it as `sudo WS_EXPECTED_HOSTNAME=yourname ./scripts/deploy_all.sh`) with DSM's `/etc/synoinfo.conf`, pulls `main` using your deploy key (git runs as the user who ran `sudo`), and builds the image tagged with the short commit **while the running container keeps running**. Only then does it swap: stop the old container, give `data/` to the container user, start the new one, and wait for Docker to report it healthy (the receiver must also report its database healthy on `/health/db`). If that fails, the previously deployed image is put back and the script exits with an error. A failed build leaves the running container alone. The swap takes a few seconds, so with one upload a minute at most one reading is missed.
+Each script needs root: started without it, it re-runs itself through `sudo`, which prompts for your password (starting it with `sudo` yourself also works). It then checks it is running on the host named `diskstation` (DSM's default name; for another name run it as `sudo WS_EXPECTED_HOSTNAME=yourname ./scripts/deploy_all.sh`) with DSM's `/etc/synoinfo.conf`, pulls `main` using your deploy key (git runs as the user who ran `sudo`), and builds the image tagged with the short commit **while the running container keeps running**. Only then does it swap: stop the old container, give `data/` to the container user, start the new one, and wait for Docker to report it healthy (the receiver must also report its database healthy on `/health/db`). If that fails, the previously deployed image is put back and the script exits with an error. A failed build leaves the running container alone. The swap takes a few seconds, so with one upload a minute at most one reading is missed.
 
 ### No "stopped unexpectedly" notices
 
@@ -67,9 +67,9 @@ The containers run as a normal user with a read-only root filesystem, no Linux c
 ## Rolling back
 
 ```
-sudo ./scripts/rollback.sh                  # both services go back to their previous good deploy
-sudo ./scripts/rollback.sh 1a2b3c4          # both go to the image built from that commit
-sudo ./scripts/rollback.sh --only proxy     # one service
+./scripts/rollback.sh                  # both services go back to their previous good deploy
+./scripts/rollback.sh 1a2b3c4          # both go to the image built from that commit
+./scripts/rollback.sh --only proxy     # one service
 ```
 
 This swaps images only; the clone stays where it is, so the next deploy script run builds `main` again. If a release changed the database schema, read "Schema changes and rolling back" below first.

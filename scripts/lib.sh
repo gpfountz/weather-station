@@ -36,8 +36,15 @@ STATE_DIR="$ROOT/.deployed"
 log() { printf '[deploy] %s\n' "$*"; }
 die() { printf '[deploy] ERROR: %s\n' "$*" >&2; exit 1; }
 
+# Re-run the calling script through sudo when it was started without root, so sudo asks for
+# the password instead of the script failing. Call it first, with the script's arguments.
 require_root() {
-  [ "$(id -u)" -eq 0 ] || die "run this with sudo"
+  [ "$(id -u)" -eq 0 ] && return 0
+  command -v sudo >/dev/null 2>&1 || die "this needs root, and sudo was not found"
+  local script
+  script="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  log "root is needed; re-running with sudo"
+  exec sudo -- bash "$script" "$@"
 }
 
 require_diskstation() {

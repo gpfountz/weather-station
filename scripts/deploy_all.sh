@@ -13,12 +13,12 @@
 # You should have received a copy of the GNU General Public License along with
 # this program. If not, see <https://www.gnu.org/licenses/>.
 
-# Deploy both containers, receiver first. Run on the DiskStation: sudo ./scripts/deploy_all.sh
+# Deploy both containers, receiver first. Run on the DiskStation: ./scripts/deploy_all.sh
 set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-require_root
+require_root "$@"
 require_diskstation
 require_config
 pull_latest
