@@ -22,4 +22,8 @@ require_root "$@"
 require_diskstation
 require_config
 pull_latest
-deploy_service web
+
+failed=0
+deploy_service web || failed=1
+report_versions web
+[ "$failed" -eq 0 ] || exit 1

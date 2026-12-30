@@ -14,7 +14,7 @@
 
 [project]
 name = "weather-station"
-version = "0.2.4"
+version = "0.2.5"
 description = "Local receiver, database and web page for an Ambient Weather station"
 requires-python = ">=3.12"
 license = "GPL-3.0-only"

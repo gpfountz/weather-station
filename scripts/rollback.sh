@@ -45,5 +45,7 @@ for service in proxy web; do
   [ -z "$only" ] || [ "$only" = "$service" ] || continue
   rollback_service "$service" "$commit" || failed=1
 done
-[ "$failed" -eq 0 ] || die "one or more rollbacks failed; see above"
+if [ -z "$only" ]; then versions=(web proxy); else versions=("$only"); fi
+[ "$failed" -eq 0 ] || { report_versions "${versions[@]}"; die "one or more rollbacks failed; see above"; }
 log "rolled back. The clone is still at the newer commit: the next deploy script run builds main again."
+report_versions "${versions[@]}"
