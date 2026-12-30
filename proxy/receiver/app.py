@@ -72,6 +72,12 @@ def create_app(cfg: Config) -> FastAPI:
         # The same body Weather Underground returns, so the console is satisfied at once.
         return PlainTextResponse("success\n")
 
+    @app.head(UPLOAD_PATH)
+    def refuse_head_upload() -> PlainTextResponse:
+        """FastAPI answers HEAD by running the GET route, which here would store and forward a reading."""
+        # Declared after the GET route, so that other methods are still answered for GET.
+        return PlainTextResponse(status_code=405, headers={"Allow": "GET"})
+
     @app.get("/health-proxy")
     def health_proxy_process() -> PlainTextResponse:
         return PlainTextResponse("ok\n")

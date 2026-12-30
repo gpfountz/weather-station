@@ -14,9 +14,9 @@
 
 [project]
 name = "weather-station"
-version = "0.2.2"
+version = "0.2.3"
 description = "Local receiver, database and web page for an Ambient Weather station"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 
@@ -25,7 +25,7 @@ pythonpath = ["common", "proxy", "web"]
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 120
 extend-exclude = ["config", "data"]
 
@@ -41,7 +41,7 @@ ignore = ["E501"]  # line length is a formatter matter; long SQL and messages ar
 known-first-party = ["weather_common", "receiver", "webapp", "conftest"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 files = ["common", "proxy", "web", "scripts"]
 mypy_path = ["common", "proxy", "web"]
 explicit_package_bases = true
