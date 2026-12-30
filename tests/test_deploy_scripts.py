@@ -38,6 +38,10 @@ if [ "$1" = "inspect" ] && [[ "$*" == *".State.Running"* ]]; then cat "$RUNNING"
 if [ "$1" = "compose" ] && [[ " $* " == *" stop "* ]]; then echo false > "$RUNNING"; fi
 if [ "$1" = "compose" ] && [[ " $* " == *" up "* ]]; then echo true > "$RUNNING"; fi
 if [ "$1" = "inspect" ]; then echo "${STUB_STATE:-running healthy}"; exit 0; fi
+if [ "$1" = "exec" ] && [[ "$*" == *weather_common* ]]; then
+  [[ " ${STUB_NOT_RUNNING:-} " == *" $2 "* ]] && exit 1
+  echo "${STUB_VERSION-0.2.5 abc1234}"; exit 0
+fi
 if [ "$1" = "exec" ]; then exit "${STUB_GATE_FAILS:-0}"; fi
 if [ "$1" = "images" ]; then printf '%s\n' latest ${STUB_TAGS:-}; exit 0; fi
 if [ "$1" = "compose" ] && [[ "$*" == *"build"* ]] && [ -n "${STUB_BUILD_FAILS:-}" ]; then exit 1; fi
@@ -456,3 +460,43 @@ def test_stops_when_sudo_fails_and_touches_nothing(env, tmp_path):
     assert result.returncode != 0
     assert not any("docker" in line or "git" in line for line in calls(log))
     assert not (root / ".deployed").exists()
+
+
+def last_line(result):
+    return result.stdout.strip().splitlines()[-1]
+
+
+def test_deploy_all_ends_with_the_web_and_proxy_versions(env):
+    root, environment, log = env
+    result = run(root, environment, "deploy_all.sh")
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert last_line(result) == "[deploy] versions: web 0.2.5 (abc1234), proxy 0.2.5 (abc1234)"
+
+
+@pytest.mark.parametrize("script, service", [("deploy_web.sh", "web"), ("deploy_proxy.sh", "proxy")])
+def test_single_service_deploys_end_with_that_version(env, script, service):
+    root, environment, log = env
+    result = run(root, environment, script)
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert last_line(result) == f"[deploy] versions: {service} 0.2.5 (abc1234)"
+
+
+def test_a_failed_deploy_still_reports_what_is_running(env):
+    root, environment, log = env
+    result = run(root, environment, "deploy_web.sh", STUB_BUILD_FAILS=1)
+    assert result.returncode == 1
+    assert last_line(result) == "[deploy] versions: web 0.2.5 (abc1234)"
+
+
+def test_versions_line_handles_a_stopped_container_and_a_dev_build(env):
+    root, environment, log = env
+    result = run(root, environment, "deploy_all.sh", STUB_VERSION="0.2.5 dev", STUB_NOT_RUNNING="weather-station-proxy")
+    assert last_line(result) == "[deploy] versions: web 0.2.5, proxy not running"
+
+
+def test_rollback_ends_with_the_versions(env):
+    root, environment, log = env
+    history(root, "web", "aaa1111", "bbb2222")
+    result = run(root, environment, "rollback.sh", "--only", "web", STUB_VERSION="0.2.4 aaa1111")
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert last_line(result) == "[deploy] versions: web 0.2.4 (aaa1111)"

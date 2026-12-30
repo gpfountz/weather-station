@@ -22,4 +22,8 @@ require_root "$@"
 require_diskstation
 require_config
 pull_latest
-deploy_service proxy
+
+failed=0
+deploy_service proxy || failed=1
+report_versions proxy
+[ "$failed" -eq 0 ] || exit 1

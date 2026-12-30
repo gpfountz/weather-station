@@ -27,6 +27,8 @@ failed=0
 deploy_service proxy || failed=1
 deploy_service web || failed=1
 if [ "$failed" -ne 0 ]; then
+  report_versions web proxy
   die "one or more deployments failed; see above"
 fi
 log "all done"
+report_versions web proxy

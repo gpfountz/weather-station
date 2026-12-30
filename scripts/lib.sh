@@ -247,6 +247,28 @@ finish_good_deploy() {
   prune_images "$service"
 }
 
+# report_versions web [proxy]: the last line of a deploy or rollback, with the app version and
+# build (short commit) each named container is running now, read from inside the container so
+# it is right after a rollback too.
+report_versions() {
+  local service out version build line=""
+  for service in "$@"; do
+    out="$(docker exec "weather-station-$service" python -c \
+      'import os, weather_common as w; print(w.__version__, os.environ.get("WS_BUILD", ""))' 2>/dev/null \
+      | tr -d '\r' | head -n 1 || true)"
+    read -r version build <<< "$out" || true
+    if [ -z "$version" ]; then
+      out="$service not running"
+    elif [ -n "$build" ] && [ "$build" != "dev" ]; then
+      out="$service $version ($build)"
+    else
+      out="$service $version"
+    fi
+    line="${line:+$line, }$out"
+  done
+  log "versions: $line"
+}
+
 # deploy_service proxy|web
 deploy_service() {
   local service="$1" container="weather-station-$1" tag previous
